@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "irq_snapshot.h"
 
+/* Keep the register checks active in Release CTest too. */
+#undef NDEBUG
 #include <assert.h>
 
 int main(void)

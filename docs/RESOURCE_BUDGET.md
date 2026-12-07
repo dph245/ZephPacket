@@ -143,4 +143,19 @@ Acht Companion-Pristine-Builds mit demselben ZInkCore-/Zephyr-Pin, dem Zephyr SD
 
 Gegenüber dem ersten passiven Review-Build sinkt der Flash-Verbrauch auf M1 und T1000-E um 48 B in MeshCore-only und 64 B in Dual. Die RAM-Belegung ist in allen Profilen gleich wie im ersten Review-Build. Der korrigierte Übergabepfad arbeitet mit dem vorhandenen RX-Ring und dem Dispatcher-Puffer. Konfigurierte Heaps, Stacks, Transportoptionen und die Kontaktlimits von 350 auf M1/T1000-E bzw. 120 auf Heltec sind gegenüber der jeweiligen Baseline gleich. Die Kconfig-Unterschiede auf nRF betreffen die drei Espressif-Blob-/Taint-Flags des West-Arbeitsbereichs. [Linker-, ELF- und Kconfig-Auszüge](phase2-zephyr/rx-link-evidence.txt) · [16 Image-Hashes](phase2-zephyr/rx-artifacts.sha256)
 
-Die frühen SX1262- und LR1110-IRQ-Decoder auf dem separaten Adapterbranch werden ausschließlich im Hosttest gebaut. Die statischen Linkerwerte belegen den passiven Stand. Für die spätere Geräteintegration stehen gepaarte Linkerberichte, Stack-Hochwasser und Heap-Tiefstand unter Last aus.
+Die statischen Linkerwerte in dieser Tabelle belegen den passiven Stand.
+
+## Adapter-Reviewstand gegen die passive Freigabe
+
+Acht Pristine-Builds im isolierten West-Arbeitsbereich. Referenz ist `phase2-passive-reviewed` auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. Die Tabelle zeigt belegte App-Regionen in Byte. Die Deltas gelten für die Geräte-Builds mit geschlossenem TX-Einstieg.
+
+| Board und Transport | MeshCore-only Flash / RAM | Dual Flash / RAM | Delta je Profil Flash / RAM |
+| --- | ---: | ---: | ---: |
+| M1 BLE/USB | 505.484 / 228.768 | 505.532 / 228.768 | 0 / 0 |
+| T1000-E BLE/USB | 387.924 / 220.640 | 387.956 / 220.640 | 0 / 0 |
+| Heltec V3 BLE | 654.244 / 294.664 | 654.244 / 294.664 | 0 / 0 |
+| Heltec V3 Wi-Fi | 879.540 / 335.904 | 879.540 / 335.904 | 0 / 0 |
+
+Die zwölf App-Artefakte (inklusive nRF-UF2) sind bytegleich mit den [gespeicherten Referenz-Hashes](phase2-zephyr/rx-artifacts.sha256). Auf M1 und T1000-E bleiben es je 350 Kontakte, auf Heltec 120. Der Simulatoradapter ist ausschließlich Teil der Zephyr-Tests. Für eine spätere Gerätebindung stehen Objektgrößen, Stack-Hochwasser und Heap-Tiefstand unter Last aus.
+
+Die vier Heltec-Bootloader des ersten Neubaus haben andere SHA-256-Werte als die archivierten MCUboot-Binärdateien. Der Espressif-Code `modules/hal/espressif/zephyr/common/soc_init.c` bettet den Kompilierzeitpunkt ein. Die vier neuen MCUboot-Images unterschieden sich untereinander im Zeitstempel und im angehängten ESP-Image-SHA-256. Im Paarvergleich mit den Referenzquellen und `SOURCE_DATE_EPOCH=1796601600 TZ=UTC` waren alle vier Heltec-App-/MCUboot-Paare und die zugehörigen Kconfig-Dateien bytegleich. Die ELF-Symboltabellen aller acht Apps enthalten keine Komponenten des Simulatoradapters. [Hashes des Reviewlaufs](phase2-zephyr/active-review-artifacts.sha256)

@@ -1,6 +1,6 @@
 # ADR-0007 – MeshCore-RX-Erkennung und Dispatcher-Übergabe
 
-**7. Dezember 2026. Korrektur zur unabhängigen Nachprüfung.** Präzisiert den RX-Teil von [ADR 0006](0006-phase2-offline-kandidaten.md).
+**7. Dezember 2026. Unabhängig nachgeprüft und freigegeben mit `phase2-passive-reviewed` auf `ab8f42d`.** Präzisiert den RX-Teil von [ADR 0006](0006-phase2-offline-kandidaten.md).
 
 Die unabhängige Review zu `f71cfa0` reproduzierte den Verlust von `2e 00 a0 01`. Der Dispatcher des Pins `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` akzeptiert das Wirelayout und der Mesh-Kern ruft den generischen CONTROL-Handler auf. Der bisherige Klassifikator lieferte `UNKNOWN_MESH_TYPE`, weil er die obersten Payload-Bits als Discovery-Typliste auswertete. Die RX-Übergabe hatte eine zweite Abweichung. Sie konnte nach dem Klassifizieren eine verkürzte Kopie an den Dispatcher geben.
 

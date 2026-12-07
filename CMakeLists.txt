@@ -66,6 +66,14 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rx/mesh_vectors.py"
                 --check)
 
+    add_executable(test_irq_snapshot
+        integration/zephyr/active/irq_snapshot.c integration/zephyr/active/test_irq_snapshot.c)
+    target_link_libraries(test_irq_snapshot PRIVATE zephpacket_radio)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_irq_snapshot PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+    endif()
+    add_test(NAME test_irq_snapshot COMMAND test_irq_snapshot)
+
     add_executable(test_radio tests/radio/test_radio.c)
     target_link_libraries(test_radio PRIVATE zephpacket_radio)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")

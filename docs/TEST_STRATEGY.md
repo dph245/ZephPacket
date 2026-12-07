@@ -128,7 +128,7 @@ Der erste Befehl erzeugt ein temporäres Archiv des Pins und ergänzt nur dessen
 
 Erneut ausführen wie unter [Offline-Kandidaten reproduzieren](#offline-kandidaten-reproduzieren). Release-CTest, ASan/UBSan-CTest, reiner Bibliotheksbuild, Baseline-Hostsuite, Boardmanifeste, Baseline-Hashes, beide `native_sim`-Profile und alle acht Companion-Builds. Der native Simulator prüft in beiden Profilen alle Korpusfälle auch ohne positive PHY-Evidenz und mit um ein Byte zu kleinem Zielpuffer. Beide Ablehnungen lassen den Ausgabepuffer unverändert. Die CTest-Suite prüft weiterhin alle 256 Startbytes, die AX.25-Golden-Vektoren und die drei ursprünglichen RX-Fuzz-Seeds zu je 100.000 Eingaben. Der synthetische MeshCore-TX-Hostvergleich deckt mit dem erweiterten Korpus 33 Vektoren ab. Linkerberichte und Hashes für die Nachprüfung stehen getrennt vom ersten Review-Lauf im [Nachweisverzeichnis](phase2-zephyr/).
 
-Die Offline-Adapterentwicklung auf `codex/phase2-active-adapters` wurde mit simulierten SX1262- und LR1110-IRQ-Registern begonnen. Der Hosttest prüft insbesondere Timeout, Konflikte, fehlgeschlagene Registerlesung und LR1110-Reset. Die physische Startlatenz, Funkruhe, chipgebundene Capture-/Stoppreihenfolge, T1-Zeitquelle, Exklusivbesitz und Executor-Weckung erfordern die gerätespezifischen Nachweise unten. Die Zusammenführung beginnt nach unabhängiger Freigabe der passiven Korrektur.
+Die Offline-Adapterentwicklung auf `codex/phase2-active-adapters` wurde mit simulierten SX1262- und LR1110-IRQ-Registern begonnen. Der Hosttest prüft insbesondere Timeout, Konflikte, fehlgeschlagene Registerlesung und LR1110-Reset. Die physische Startlatenz, Funkruhe, chipgebundene Capture-/Stoppreihenfolge, T1-Zeitquelle, Exklusivbesitz und Executor-Weckung erfordern die gerätespezifischen Nachweise unten. Die passive Korrektur ist freigegeben. Der nachfolgende Adapterstand und seine Geräteabnahme sind unten dokumentiert.
 
 ## Hardwareabnahme nach dem isolierten Review
 
@@ -143,3 +143,59 @@ Für die Abnahme nach separater Freigabe je ein dediziertes Heltec V3, M1 und T1
 | Betrieb und Ressourcen | Start mit unbekannter Airtime, Profilwechsel, Rückkehr aus Fehlern und administrative TX-Einstiege mit unabhängiger Intervallrechnung prüfen. Bei BLE-Meldungsverkehr bzw. Wi-Fi-Reconnect und vollen Kontaktlisten Heap-Tiefstand und Stack-Hochwasser messen. Wiederholungen und Belastungsfenster vorab pro Board festschreiben und zusammen mit Rohtraces und Revisionsdaten ablegen. |
 
 Ein nicht qualifizierbarer Start-, Stopp-, Konfigurations- oder Zeitnachweis hält den physischen TX-Einstieg des betroffenen Kandidaten geschlossen. Die abschließende Geräte-, HF- und Anwenderabnahme bleibt offen.
+
+## Offline-Abnahme der aktiven Adapter
+
+Der Branch enthält die passive Freigabe `ab8f42d5e9d0664b9ac48f818db0044dc056a501` und `d2038b51afe7b3eb1cbc2120e18391a935ac513a`. Die Builds und Replays verwenden ZInkCore `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` sowie Zephyr `add26c03d61f469481fefca6256da82a3aff831a`. Host Linux x86_64, GCC 14.2.0, Python 3.13.5, CMake 3.31.6, Ninja 1.12.1, West 1.5.0. Firmware mit Zephyr SDK 1.0.1 und Arm-/Xtensa-GCC 14.3.0.
+
+```bash
+cmake -S . -B /tmp/zp-active-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zp-active-release
+ctest --test-dir /tmp/zp-active-release --output-on-failure
+
+cmake -S . -B /tmp/zp-active-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  '-DCMAKE_C_FLAGS=-Werror -fno-pie' -DCMAKE_EXE_LINKER_FLAGS=-no-pie -DZEPHPACKET_SANITIZERS=ON
+cmake --build /tmp/zp-active-asan
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/zp-active-asan --output-on-failure
+
+cmake -S . -B /tmp/zp-active-library -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+  -DCMAKE_C_FLAGS=-Werror -DBUILD_TESTING=OFF
+cmake --build /tmp/zp-active-library
+
+integration/zephyr/test-rx-baseline.sh /path/to/ZInkCore
+repo=$PWD
+candidate=$(integration/zephyr/prepare-candidates.sh /path/to/ZInkCore /path/to/0A-West)
+ZEPHYR_SDK_INSTALL_DIR=/path/to/sdk-1.0.1 CMAKE_BUILD_PARALLEL_LEVEL=6 \
+  integration/zephyr/build-candidates.sh "$candidate"
+(
+  cd "$candidate"
+  export ZEPHYR_TOOLCHAIN_VARIANT=host
+  for profile in OFF ON; do
+    west build -p always -b native_sim/native/64 -d "zp-active-sim-$profile" \
+      "$repo/integration/zephyr/tests" -- -DZP_DUAL_PASSIVE="$profile"
+    timeout 25 "zp-active-sim-$profile/zephyr/zephyr.exe"
+  done
+)
+```
+
+Der Matrixlauf verwendete den bereits präparierten isolierten West-Arbeitsbereich und Pristine-Build-Verzeichnisse. Auf einem separaten `git archive` des ZInkCore-Pins liefen `python3 zephcore/scripts/board_manifest.py check` und `CMAKE_BUILD_PARALLEL_LEVEL=4 python3 tests/run.py run`. Im unveränderten Baseline-0A-Arbeitsbereich liefen beide `sha256sum -c`-Prüfungen mit `docs/baseline/zinkcore-artifacts.sha256` und `docs/baseline/heltec-v3/artifacts.sha256`. Kein Host-/Simulatortest wurde übersprungen. LeakSanitizer war deaktiviert.
+
+Für den zusätzlich instrumentierten Simulator denselben `west build`-Aufruf mit einem eigenen Build-Verzeichnis (`zp-active-san-$profile`) und den CMake-Argumenten `-DCONFIG_ASAN=y -DCONFIG_UBSAN=y` verwenden. Ausführen mit `ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 25 "zp-active-san-$profile/zephyr/zephyr.exe"`. Ergebnis 11/11 je Profil. Die passive Referenz hatte je Profil 6/6.
+
+Den gepaarten Heltec-Vergleich im selben präparierten West-Arbeitsbereich zuerst aus einem sauberen Checkout von `phase2-passive-reviewed` und danach aus dem Adapterbranch ausführen. Für beide Checkouts `SOURCE_DATE_EPOCH=1796601600 TZ=UTC` setzen und `integration/zephyr/build-candidates.sh "$candidate" heltec-ble` sowie `integration/zephyr/build-candidates.sh "$candidate" heltec-wifi` aufrufen. Vor dem zweiten Durchlauf pro Profil App, MCUboot und deren `.config` sichern. Danach mit `cmp` vergleichen und im West-Verzeichnis `sha256sum -c` gegen [das Review-Manifest](phase2-zephyr/active-review-artifacts.sha256) ausführen.
+
+Die fünf neuen Simulatorfälle laufen für beide Chipmodelle und beide RX-Profile. Sie umfassen die Chipbefehle für CAD-only und phasenspezifisches DIO-Routing, die Mindest- und Höchstdauer für CAD, CAD-busy und fehlendes CAD-DIO, exklusiven TX-Start, einen blockierten und einen unsicheren Handoff, IRQ auf und nach der Grenze, fehlenden IRQ, IRQ während Standby auch bei Stoppfehler sowie fehlende RF-Endzeit, erzwungenen Zeitdomänenwechsel, SPI-/Modusfehler und konsumierten LR1110-Resetstatus. Ein altes Token und ein CAD-DIO mit demselben Token in der TX-Phase werden verworfen. Konfigurationsfehler und die anschließende Beobachtungssperre sind separat geprüft.
+
+## Hardwareabnahme der aktiven Adapter
+
+Der folgende Ablauf ist für dedizierte Prüfgeräte mit gesonderter Freigabe vorgesehen. Ergebnisdaten pro Boardrevision, Chip-/LR1110-Firmwareversion, Transport, Profil, Temperatur und Versorgung protokollieren. Für aktive Schritte einen abgeschirmten oder leitungsgebundenen Aufbau mit Abschluss, Dämpfung und unabhängigem RF-Detektor verwenden. Die acht aktuellen Images bleiben passive Kandidaten.
+
+1. **Messkette kalibrieren.** SPI-CS/MOSI/MISO, BUSY, DIO, RF-Switch/PA, RF-Hüllkurve und GPIO-Marker des Executors auf eine gemeinsame Trace-Zeitbasis legen. Offset, Drift, Abtastrate und Messunsicherheit bestimmen. Für jede Board-/Transportkombination im fertigen Devicetree die IRQ-, SPI- und BUSY-Leitungen und die RF-Schaltlogik mit dem Schaltplan abgleichen.
+2. **Geschlossenen Kandidaten prüfen.** RX-Korpus einschließlich CRC- und SPI-Fehler, Dauer-RX und RX-Duty-Cycle zuführen. Normale Sendewünsche, `cad.ceiling`, Diagnose, Testträger, Profilwechsel, Reconnect und Start mit unbekannter Airtime auslösen. Null RF, null physische TX-Kommandos und bytegleiche gültige MeshCore-RX-Zustellung fordern.
+3. **Gerätebesitz prüfen.** Vor der aktiven Runde jeden SPI-/Konfigurationspfad der geplanten Gerätebindung enumerieren. Gleichzeitige RX-Rearm-, CAD-, Profilwechsel-, Reset- und administrative Requests einspeisen. Chip- und Konfigurationszugriffe müssen beim Executor serialisiert sein. BUSY-Timeout, SPI-Fehler und verlorenen LR1110-Status injizieren. Recovery muss bestätigte Funkruhe und das volle Beobachtungsfenster vor neuer Admission zeigen.
+4. **CAD und Startgrenze bestimmen.** CAD-only am SPI-Protokoll und am RF-Detektor bestätigen. Freien und belegten Kanal, fehlenden CAD-IRQ, wiederholte Belegung, RX-Vorrang und `cad.ceiling` gegen den ZInkCore-Pin prüfen. Dispatch, tatsächliches RF-On und verbleibende Startlatenz am finalen Handoff über die freigegebenen PHY-Profile und Lastpunkte messen. Die Grenze konservativ begründen und Starts unmittelbar davor, auf ihr und danach prüfen. Auch der forcierte MeshCore-Pfad muss die gemeinsame Airtime- und Startgrenze erfüllen.
+5. **Stopp und Negativbeleg prüfen.** Natürliches Ende unmittelbar vor, während und nach Standby, fehlgeschlagenen Stopp, Reset und verspäteten alten IRQ gezielt erzeugen. Einen vor Übergabe abgewehrten Handoff am SPI-/RF-Trace positiv belegen. Einen unklaren Handoff mit voller Reservierung erwarten. Befundübernahme und Bestätigung von Funkruhe als getrennte Ergebnisse auswerten. Den Zeitstempel für T1 gegen den letzten physisch belegten Teil der RF-Hüllkurve abgleichen und Zeitdomänenwechsel in bereits ausgegebenen T1-Bezügen prüfen.
+6. **Weckung und Last prüfen.** Für Heltec 10.000 und nRF 32.768 Zephyr-Ticks/s unter normaler und hoher Last den letzten zulässigen IRQ, den ersten verspäteten IRQ und den Fall ohne IRQ reproduzieren. Dispatch, Cutoff, Capture, Executor-Poll und Terminalergebnis mitloggen. Fehlender IRQ muss genau einen Abschluss strikt nach dem Cutoff ergeben. Heap-Tiefstand, Stack-Hochwasser sowie die rollierenden Airtime-Fenster unter Transportlast mit vollen Kontaktlisten separat messen.
+
+Den ersten widersprüchlichen Befund mit Rohtrace und Revision dokumentieren. Eine betroffene Kombination bleibt bis zum Nachweis und zur gesonderten Freigabe physisch gesperrt.
