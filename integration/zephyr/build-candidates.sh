@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+
+if (( $# < 1 || $# > 2 )); then
+  echo "Usage: $0 PREPARED_ISOLATED_WEST_DIR [m1|t1000|heltec-ble|heltec-wifi]" >&2
+  exit 2
+fi
+integration=$(cd -- "$(dirname -- "$0")" && pwd)
+repo=$(realpath "$integration/../..")
+west_dir=$(realpath -- "$1")
+board_selection=${2:-all}
+case "$board_selection" in
+  all|m1|t1000|heltec-ble|heltec-wifi) ;;
+  *) exit 2 ;;
+esac
+# A scratch copy is explicitly marked by prepare-candidates.sh. Never patch
+# another workspace, even if it happens to contain the same pinned revision.
+if [[ ! -f "$west_dir/.zephpacket-offline-candidate" ||
+      "$(<"$west_dir/.zephpacket-offline-candidate")" != "$west_dir" ]]; then
+  echo "Use a scratch West workspace prepared with prepare-candidates.sh" >&2
+  exit 2
+fi
+cd "$west_dir"
+if ! git apply --check -R --directory=zephcore "$integration/zinkcore.patch" 2>/dev/null; then
+  git apply --directory=zephcore "$integration/zinkcore.patch"
+fi
+sx_patch=zephcore/patches/zephyr/9999-zephpacket-offline.patch
+if [[ -f "$sx_patch" ]]; then
+  cmp "$integration/zephyr.patch" "$sx_patch"
+else
+  cp "$integration/zephyr.patch" "$sx_patch"
+  cat >>zephcore/CMakeLists.txt <<'CMAKE'
+
+set(ZP_CANDIDATE_CMAKE "$ENV{ZP_CANDIDATE_CMAKE}" CACHE FILEPATH "ZephPacket offline integration")
+set(ZP_PROFILE "$ENV{ZP_CANDIDATE_PROFILE}" CACHE STRING "ZephPacket offline profile")
+include("${ZP_CANDIDATE_CMAKE}")
+CMAKE
+fi
+
+export ZP_CANDIDATE_CMAKE="$integration/candidate.cmake"
+export PYTHONDONTWRITEBYTECODE=1 CCACHE_DISABLE=1
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-3}
+for name in m1 t1000 heltec-ble heltec-wifi; do
+  if [[ "$board_selection" != all && "$board_selection" != "$name" ]]; then
+    continue
+  fi
+  args=()
+  case "$name" in
+    m1) board=thinknode_m1 ;;
+    t1000) board=t1000_e ;;
+    heltec-ble|heltec-wifi)
+      board=heltec_wifi_lora32_v3/esp32s3/procpu
+      args+=(--sysbuild)
+      if [[ "$name" == heltec-ble ]]; then
+        conf=ble/wifi_companion.conf
+      else
+        conf=wifi/wifi-only.conf
+      fi
+      args+=(-- "-DEXTRA_CONF_FILE=$repo/docs/baseline/heltec-v3/$conf")
+      ;;
+  esac
+  for profile in meshcore dual; do
+    build="zp-$name-$profile"
+    ZP_CANDIDATE_PROFILE="$profile" west build -p always -b "$board" -d "$build" zephcore "${args[@]}" \
+      >"$build.log" 2>&1 || { tail -60 "$build.log" >&2; exit 1; }
+    echo "$build passed"
+  done
+done

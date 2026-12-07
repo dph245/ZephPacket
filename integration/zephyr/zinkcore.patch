@@ -1,0 +1,166 @@
+--- a/adapters/radio/LoRaRadio.cpp
++++ b/adapters/radio/LoRaRadio.cpp
+@@ -4,6 +4,7 @@
+  */
+
+ #include "LoRaRadio.h"
++#include "offline_radio.h"
+ #include "radio_common.h"
+ #include "pm_sleep_guard.h"
+ #include <mesh/MeshCore.h>   /* MAX_TRANS_UNIT */
+@@ -258,7 +259,7 @@
+ 	self->noteRxEnd(size, rssi, snr);
+
+ 	/* NULL data = RX error (CRC/header error) */
+-	if (data == NULL && size == 0) {
++	if (data == NULL || size == 0) {
+ 		atomic_inc(&self->_packets_recv_errors);
+ 		LOG_DBG("RX error (CRC/header), total errors: %u",
+ 			(uint32_t)atomic_get(&self->_packets_recv_errors));
+@@ -287,7 +288,15 @@
+ 	}
+
+ 	RxPacket *pkt = &self->_rx_ring[head];
+-	uint16_t copy_len = (size > sizeof(pkt->data)) ? sizeof(pkt->data) : size;
++
++	if (size > sizeof(pkt->data)) {
++		atomic_inc(&self->_packets_recv_errors);
++		if (self->_rx_cb) {
++			self->_rx_cb(self->_rx_cb_user_data);
++		}
++		return;
++	}
++	uint16_t copy_len = size;
+ 	memcpy(pkt->data, data, copy_len);
+ 	pkt->len = copy_len;
+ 	pkt->rssi = rssi;
+@@ -540,7 +549,11 @@
+ 		return;
+ 	}
+
+-	startTxThread();
++	if (!zp_offline_claim(this)) {
++		LOG_ERR("ZephPacket offline radio claim refused");
++		return;
++	}
++	LOG_WRN("ZephPacket offline candidate: RF transmit disabled");
+
+ 	if (!device_is_ready(_dev)) {
+ 		LOG_ERR("LoRa device not ready");
+@@ -771,22 +784,29 @@
+ {
+ 	printRxEnds();
+
+-	uint8_t tail = (uint8_t)atomic_get(&_rx_tail);
+-	if (atomic_get(&_rx_head) == tail) {
+-		return 0;
+-	}
+-
+-	RxPacket *pkt = &_rx_ring[tail];
+-	uint16_t len = pkt->len;
+-	if (len > (uint16_t)sz) {
+-		len = (uint16_t)sz;
+-	}
+-
+-	memcpy(bytes, pkt->data, len);
+-	_last_rssi = (float)pkt->rssi;
+-	_last_snr = (float)pkt->snr_x4 / 4.0f;
+-	atomic_set(&_rx_tail, (tail + 1) % RX_RING_SIZE);
+-	return (int)len;
++	/* Drain at most one ring per dispatcher call. Classification stays off
++	 * the driver's IRQ workqueue and sees the full payload before any copy. */
++	for (uint8_t remaining = RX_RING_SIZE - 1; remaining != 0; --remaining) {
++		const uint8_t tail = (uint8_t)atomic_get(&_rx_tail);
++		if (atomic_get(&_rx_head) == tail) {
++			break;
++		}
++
++		const RxPacket *pkt = &_rx_ring[tail];
++		const bool mesh = zp_offline_mesh_rx(pkt->data, pkt->len, true);
++		int len = 0;
++		if (mesh && sz > 0) {
++			len = MIN((int)pkt->len, sz);
++			memcpy(bytes, pkt->data, len);
++			_last_rssi = (float)pkt->rssi;
++			_last_snr = (float)pkt->snr_x4 / 4.0f;
++		}
++		atomic_set(&_rx_tail, (tail + 1) % RX_RING_SIZE);
++		if (len > 0) {
++			return len;
++		}
++	}
++	return 0;
+ }
+
+ bool LoRaRadio::startSendRaw(const uint8_t *bytes, int len)
+@@ -803,6 +823,9 @@
+
+ bool LoRaRadio::sendRaw(const uint8_t *bytes, int len, bool lbt)
+ {
++	ARG_UNUSED(lbt); /* cad.ceiling cannot bypass the offline TX gate. */
++	return len > 0 && zp_offline_submit(this, bytes, static_cast<size_t>(len));
++#if 0 /* Native TX handoff is unavailable in the passive candidate. */
+ 	if (len > (int)sizeof(_tx_buf)) {
+ 		_last_tx = LAST_TOO_LONG;
+ 		return false;
+@@ -922,6 +945,7 @@
+ 	LOG_DBG("TX started async, len=%d", len);
+ 	k_sem_give(&_tx_start_sem);
+ 	return true;
++#endif
+ }
+
+ bool LoRaRadio::isSendComplete()
+--- a/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
++++ b/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
+@@ -592,6 +592,9 @@
+ int lora_radio_zc_send_async(const struct device *dev, uint8_t *data_buf, uint32_t data_len,
+ 			     struct k_poll_signal *async)
+ {
++	/* Keep this fence below all app entry points, before CAD may arm TX. */
++	return -EPERM;
++
+ 	struct lora_radio_data *common = dev->data;
+ 	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
+ 	const struct lora_radio_zc_ops *zops = zc->ops;
+--- a/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
++++ b/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
+@@ -365,13 +365,13 @@
+  * is a misread header or noise, and its payload is unchecked. */
+ static bool lr11xx_rx_header_lacks_crc(struct lr11xx_data *data)
+ {
+-	bool crc_present = true;
++	bool crc_present = false;
+ 	lr11xx_radio_lora_cr_t cr;
+
+ 	if (data->modem_cfg.packet_crc_disable ||
+ 	    lr11xx_radio_get_lora_rx_info(&data->hal_ctx, &crc_present, &cr) !=
+ 		    LR11XX_STATUS_OK) {
+-		return false;
++		return true;
+ 	}
+ 	return !crc_present;
+ }
+@@ -691,7 +691,7 @@
+ 	if ((irq & LR11XX_SYSTEM_IRQ_RX_DONE) &&
+ 	    !(irq & (LR11XX_SYSTEM_IRQ_CRC_ERROR | LR11XX_SYSTEM_IRQ_HEADER_ERROR))) {
+ 		if (lr11xx_rx_header_lacks_crc(data)) {
+-			LOG_WRN("RX rejected: header without CRC");
++			LOG_WRN("RX rejected: PHY CRC could not be verified");
+ 		} else if (lr11xx_radio_get_rx_buffer_status(ctx, &rx_stat) == LR11XX_STATUS_OK &&
+ 			   rx_stat.pld_len_in_bytes > 0) {
+ 			/* GetPacketStatus read here rather than through the SDK, which
+@@ -706,8 +706,11 @@
+ 			*snr = (int8_t)(((int8_t)pkt_raw[1] + 2) >> 2);
+ 			data->last_snr_x4 = (int8_t)pkt_raw[1];
+
+-			len = MIN(rx_stat.pld_len_in_bytes, size);
+-			lr11xx_regmem_read_buffer8(ctx, buf, rx_stat.buffer_start_pointer, len);
++			if (rx_stat.pld_len_in_bytes <= size &&
++			    lr11xx_regmem_read_buffer8(ctx, buf, rx_stat.buffer_start_pointer,
++						      rx_stat.pld_len_in_bytes) == LR11XX_STATUS_OK) {
++				len = rx_stat.pld_len_in_bytes;
++			}
+ 		} else {
+ 			LOG_WRN("RX: invalid length");
+ 		}

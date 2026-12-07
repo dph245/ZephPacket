@@ -107,3 +107,25 @@ gcc -std=c99 -Os -Werror -Wall -Wextra -Wpedantic -Wconversion -Iinclude \
 ## Messprotokoll
 
 Pro Boardrevision und Rolle Baseline und Kandidat mit identischem West-Manifest, SDK, Kconfig, Transport- und Flash-Layout bauen. Größen je Sektion, App-/Boot-/OTA-Slots, interne und externe Heap-Regionen, Stackreservierung und Threads erfassen. Mit maximaler Kontaktzahl, belegten AX.25-Fenstern, vollem Digi-/Monitoring-Pfad, gleichzeitigen Host-Verbindungen, Reconnects, CAD-busy und Speicherfehlern messen. Heap-Minimum, größte zusammenhängende Allokation, Stack- und Pool-Hochwasserstände, Dauer der Last sowie alle Zähler und Drops dokumentieren. Idle-RX, aktiven Verkehr und RX-Duty separat für Energie messen. Fehlende Messwerte heißen offen. Bei Zielkonflikten zuerst Puffer, Nebenfunktionen und Transportsummen prüfen. Änderungen an bestehenden Kontaktlimits, Rollen oder Speicherformaten erfordern eine sichtbare Entscheidung und Regressionsnachweis.
+
+## Isolierte Zephyr-Kandidaten Phase 2
+
+Gepaarter Vergleich mit den vier passenden 0A-Companion-Baselines. Flash und RAM sind belegte Linkerregionen in Byte. Heltec bezeichnet `FLASH` und `dram0_0_seg` in der App, bei erhaltenem MCUboot-Sysbuild. Das optionale kombinierte Heltec-Profil war außerhalb dieses Laufs.
+
+| Board und Transport | Baseline Flash / RAM | MeshCore-only Flash / RAM | Dual Flash / RAM | Delta Dual Flash / RAM |
+| --- | ---: | ---: | ---: | ---: |
+| M1 BLE/USB | 503.872 / 226.272 | 505.532 / 228.768 | 505.596 / 228.768 | +1.724 / +2.496 |
+| T1000-E BLE/USB | 386.156 / 218.080 | 387.972 / 220.640 | 388.020 / 220.640 | +1.864 / +2.560 |
+| Heltec V3 BLE | 654.036 / 292.440 | 654.244 / 294.664 | 654.244 / 294.664 | +208 / +2.224 |
+| Heltec V3 Wi-Fi | 879.348 / 333.000 | 879.540 / 335.904 | 879.540 / 335.904 | +192 / +2.904 |
+
+| Board und Transport | Konfigurierter Systemheap Baseline und Kandidat | Libc-Arena Baseline → Kandidat | Kontaktlimit |
+| --- | ---: | ---: | ---: |
+| M1 BLE/USB | 6.144 B | automatisch, Laufzeit offen | 350 |
+| T1000-E BLE/USB | 2.048 B | automatisch, Laufzeit offen | 350 |
+| Heltec V3 BLE | 45.056 B | 106.668 → 104.444 B laut Linkersymbol | 120 |
+| Heltec V3 Wi-Fi | 73.728 B | 66.108 → 63.204 B laut Linkersymbol | 120 |
+
+`candidate` belegt im ELF 4.672 B für Cortex-M4 und 4.800 B für ESP32-S3. Das Symbol umfasst Manager, Zephyr-Timer, Semaphor, Capture-Ablage und Offline-Zustand. Die neuen Komponenten allozieren keinen Heap. Die passive Variante spart den TX-Warte-Stack aus der Baseline ein (2.112 B mit Schutz auf Cortex-M4 und 2.048 B auf ESP32-S3). Sie legt keinen neuen Thread-Stack an. Die konfigurierte Main-Stackgröße bleibt 6.144 B, die System-Workqueue 4.096 B. Die dedizierten DIO-Workqueues belegen weiter 2.624 B auf Cortex-M4 beziehungsweise 2.560 B auf ESP32-S3. Der LR1110-Wedge-Watchdog-Stack bleibt bei 1.088 B. Die vollständige aktive Integration braucht eine neue Stack- und Ressourcenmessung. Es liegen keine Laufzeit-Hochwasser- oder Heap-Tiefstandsmessungen vor.
+
+Die normalisierten Kconfig-Zeilen stimmen beim Heltec mit den Baselines überein. Im gemeinsamen West-Cache melden die nRF-Builds zusätzlich drei Blob-/Taint-Flags, weil Espressif-Blobs vorhanden sind. Kontakte, Heapkonfiguration, Funk- und Transportoptionen sind gleich. Zyklus- und Zeitvergleiche der physischen Hardware folgen im Geräteprüfschritt. [Linker- und ELF-Auszüge](phase2-zephyr/link-evidence.txt) · [16 Image-Hashes](phase2-zephyr/artifacts.sha256)

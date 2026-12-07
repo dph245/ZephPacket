@@ -1,0 +1,53 @@
+--- a/drivers/lora/native/sx126x/sx126x.c
++++ b/drivers/lora/native/sx126x/sx126x.c
+@@ -1163,10 +1163,10 @@
+ 	uint8_t reg;
+
+ 	if (SX126X_IS_GFSK(data) || data->config.packet_crc_disable) {
+-		return true;
++		return false;
+ 	}
+ 	if (sx126x_hal_read_regs(dev, SX126X_REG_LORA_RX_HEADER_CRC, &reg, 1) < 0) {
+-		return true;
++		return false;
+ 	}
+ 	return (reg & SX126X_LORA_RX_HEADER_CRC_ON) != 0;
+ }
+@@ -1209,11 +1209,14 @@
+ 	}
+
+ 	if (!sx126x_rx_header_has_crc(dev, data)) {
+-		LOG_WRN("RX rejected: header without CRC");
++		LOG_WRN("RX rejected: PHY CRC could not be verified");
+ 		return -EIO;
+ 	}
+
+-	len = MIN(payload_len, size);
++	if (payload_len > size) {
++		return -EMSGSIZE;
++	}
++	len = payload_len;
+ 	ret = sx126x_hal_read_buffer(dev, offset, buf, len);
+ 	if (ret < 0) {
+ 		LOG_ERR("Failed to read RX buffer");
+--- a/drivers/lora/native/common/lora_radio.c
++++ b/drivers/lora/native/common/lora_radio.c
+@@ -370,6 +370,9 @@
+ int lora_radio_send(const struct device *dev,
+ 		    uint8_t *data_buf, uint32_t data_len)
+ {
++	/* The synchronous API bypasses the native asynchronous LBT path. */
++	return -EPERM;
++
+ 	struct lora_radio_waiter waiter = {0};
+ 	int ret;
+
+@@ -532,6 +535,8 @@
+ int lora_radio_test_cw(const struct device *dev, uint32_t frequency,
+ 		       int8_t tx_power, uint16_t duration)
+ {
++	return -EPERM;
++
+ 	const struct lora_radio_config *config = dev->config;
+ 	struct lora_radio_data *data = dev->data;
+ 	int ret;

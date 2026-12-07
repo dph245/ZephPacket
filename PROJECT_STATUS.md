@@ -1,11 +1,20 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Baseline 0A sowie Arbeitspakete 1A und 1B sind freigegeben. Phase 2 ist in Arbeit.** Der hardwareunabhängige Radio Manager synchronisiert TX-Abschluss und erzwungenen Stopp im Fake-Radio. Der Nachweis dieser Transaktion auf SX1262 und LR1110 gehört zusammen mit dem tatsächlichen Zephyr-Weckpfad zur späteren Integration. [Roadmap](ROADMAP.md)
+Stand 7. Dezember 2026. **Phase 2 ist hostseitig freigegeben.** Das Ergebnis der vierten unabhängigen Review bezieht sich auf `da3a5cb34761ee5ed8936d41e07a0ca74340dd7d`. `main` wurde per Fast-forward auf diesen Commit gesetzt. Der annotierte Tag `phase2-host-reviewed` und der erhaltene Review-Branch `codex/phase2-radio-review` verweisen auf denselben Commit.
 
-## Wiedereinstieg
+## Phase 2 – Isolierter Zephyr-Reviewstand
 
-1. **Phase 2 fortsetzen:** Im Integrationsschritt den isolierten Zephyr-Adapter gegen Baseline 0A entwerfen. Für SX1262 und LR1110 Startlatenz, CAD-Grenzen, synchronisierten TX-Stopp und IRQ-Erfassung, tatsächliche Executor-Weckung nach der inklusiven IRQ-Grenze sowie Besitz und TX/CAD-Ereignisse nachweisen. `cad.ceiling` abklären und vorhandene TX-Aufrufer sowie Funk-Konfigurationspfade auf den Manager führen. Am RX-Eingang positive PHY-Integrität und eindeutige 1B-Klasse für Dual Mode nachweisen. Beim MeshCore-only-Profil den bisherigen Decoder-, Logging- und Statistikpfad als Vergleich einbeziehen. [IRQ-Nachweis](docs/TEST_STRATEGY.md#irq-weckpfad-in-zephyr)
-2. In Phase 3 die getrennten Heltec-Baselines als Vergleich für die primären Dual-Companion-Profile verwenden und die MeshCore-Clientverträge, gleichzeitige AX.25-Nutzung und Laufzeitreserven prüfen. [Roadmap](ROADMAP.md) · [Buildmatrix](docs/RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+`codex/phase2-zephyr-integration` enthält den Offline-Kandidaten auf dem ZInkCore-Pin `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` und Zephyr `add26c03d61f469481fefca6256da82a3aff831a`. Der freigegebene Kern ist unverändert. Reguläre MeshCore-Sendewünsche und `cad.ceiling` erreichen dieselbe gesperrte Admission. Die gepatchten nativen Treibereinstiege sperren synchronen und asynchronen LoRa-TX sowie Testträger. Das RX-Profil, die Empfangsmetadaten und der bestehende MeshCore-Pfad werden für strukturell eindeutige MeshCore-Pakete weiterverwendet. Dual zählt AX.25-Eingänge lokal. [ADR 0006](docs/adr/0006-phase2-offline-kandidaten.md)
+
+| Ebene | Offline-Ergebnis |
+| --- | --- |
+| ZephPacket-Host | Release 6/6 CTest, ASan/UBSan 6/6 CTest, keine CTest-Überspringungen. LeakSanitizer deaktiviert. Separater Bibliotheksbuild bestanden. 23 gültige MeshCore-TX-Vektoren sind im Hostmodell byte- und zeitgleich. |
+| Zephyr-Kandidaten | Acht Companion-Builds für Heltec V3 BLE und Wi-Fi, M1 und T1000-E, jeweils MeshCore-only und Dual. Baseline-Transport und Kontaktlimits erhalten. [Ressourcen](docs/RESOURCE_BUDGET.md#isolierte-zephyr-kandidaten-phase-2) |
+| Simulierter Adapter | Beide Profile 6/6 auf `native_sim/native/64`, ohne Überspringung. IRQ auf der Frist, fehlender/später IRQ, Befundübernahme bei fehlgeschlagener Funkruhe, altes Token, negativer Startbeleg vor Trigger und RX-Korpus geprüft. |
+| MeshCore-Baseline | 268/268 ZInkCore-Hosttests, 47/47 Manifeste und 12/12 gespeicherte Baseline-Image-Hashes. Aktive TX-Zeitplanung und die `cad.ceiling`-Semantik unter HF sind offen. |
+| Geräte | Die Kandidaten wurden nicht geflasht. Physischer Start, Ende, Ruhe, CAD-Grenzen, chipgebundene Capture-Synchronisation, exklusive physische Konfigurationshoheit und Executor-Latenz auf den drei Zielgeräten bleiben offen. [Abnahmevorschlag](docs/TEST_STRATEGY.md#hardwareabnahme-nach-dem-isolierten-review) |
+
+[Reproduktion und Prüfbefehle](docs/TEST_STRATEGY.md#offline-kandidaten-reproduzieren) · [Architektur](docs/ARCHITECTURE.md#isolierte-zephyr-kandidaten)
 
 ## Phase 2 – Synchronisierter TX-Stopp
 

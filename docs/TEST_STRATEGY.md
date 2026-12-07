@@ -74,3 +74,57 @@ Der Fake-Radio-Test prüft die Aufrufreihenfolge und einen um einen Tick verspä
 - **Gleichzeitigkeit:** je belegter Kombination mindestens einen vollständigen MeshCore-Ablauf parallel zu AX.25-Datenverkehr, danach Verbindung und Besitzwechsel. Ein AX.25-Rufzeichen erzeugt pro Paket höchstens die zum aktiven L2 gehörige Antwort. FCS, Protokollbytes und Fehlergrenzen bleiben auch unter Transport-Backpressure erhalten.
 
 **Heltec V3.** Die Pflichtmatrix enthält einen Dual-Companion mit BLE und einen mit Wi-Fi. In beiden Builds gleichzeitig über den gewählten Transport MeshCore Companion und den aktiven AX.25-Dienst ausüben. Die aufgelöste Kconfig und Linker-Map müssen den Ausschluss des jeweils anderen drahtlosen Stacks belegen. USB/Serial wird je Hardware separat geprüft. Der kombinierte Build erhält erst bei vollständiger Protokollintegration und gemessenen RAM-, Flash-, Heap- und Stackreserven eine optionale Abnahme. [Heltec-Buildmatrix](RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+
+## Offline-Kandidaten reproduzieren
+
+Linux x86_64, Host-GCC 14.2.0, Python 3.13.5, West 1.5.0, CMake 3.31.6, Ninja 1.12.1. Die Targets verwenden Zephyr SDK 1.0.1 mit Arm- und Xtensa-GCC 14.3.0. `ZEPHYR_SDK_INSTALL_DIR` zeigt für die vollständige Matrix auf ein SDK mit beiden Compilern. Bei getrennten Installationen kann `build-candidates.sh` auf `m1`, `t1000`, `heltec-ble` oder `heltec-wifi` begrenzt werden. Der Cache ist die [reproduzierte Baseline 0A](baseline/README.md) mit `modules-used.tsv` und dem SHA-256-Inventar der Espressif-Blobs. Die Vorbereitung validiert Modul-Pins, legt isolierte Checkouts an und kopiert geprüfte Blobs. Die Buildskripte ändern nur den so erzeugten West-Baum. Der Heltec-Build verwendet MCUboot-Sysbuild und die zwei passenden Transportfragmente.
+
+```bash
+repo=$PWD
+candidate=$(integration/zephyr/prepare-candidates.sh /path/to/ZInkCore /path/to/0A-West)
+export ZEPHYR_SDK_INSTALL_DIR=/path/to/sdk-1.0.1-with-arm-and-esp32s3
+CMAKE_BUILD_PARALLEL_LEVEL=5 integration/zephyr/build-candidates.sh "$candidate"
+(cd "$candidate" && sha256sum -c "$repo/docs/phase2-zephyr/artifacts.sha256")
+```
+
+`artifacts.sha256` protokolliert die erzeugten Images des Review-Laufs. Die Hashprüfung vergleicht exakte Artefakte. Beide M1-Binärdateien waren nach erneutem Pristine-Build im selben Arbeitsbereich bytegleich. Ein unabhängiger Kaltbuild auf einem zweiten Host und Gleichheit über wechselnde Buildpfade gehören zur Reproduktion durch den Reviewer. Die vollständigen Logs, Maps, Devicetrees und aufgelösten Kconfig-Dateien liegen im erzeugten West-Arbeitsbereich.
+
+```bash
+cmake -S . -B /tmp/zp-integration-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zp-integration-release
+ctest --test-dir /tmp/zp-integration-release -V
+cmake -S . -B /tmp/zp-integration-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS=-Werror -DZEPHPACKET_SANITIZERS=ON
+cmake --build /tmp/zp-integration-asan
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/zp-integration-asan --output-on-failure
+cmake -S . -B /tmp/zp-integration-library -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_C_FLAGS=-Werror -DBUILD_TESTING=OFF
+cmake --build /tmp/zp-integration-library
+
+(
+  cd "$candidate"
+  export ZEPHYR_TOOLCHAIN_VARIANT=host
+  for profile in OFF ON; do
+    west build -p always -b native_sim/native/64 -d "zp-sim-$profile" \
+      "$repo/integration/zephyr/tests" -- -DZP_DUAL_PASSIVE="$profile"
+    timeout 20 "zp-sim-$profile/zephyr/zephyr.exe"
+  done
+)
+```
+
+Beide Hostkonfigurationen bestanden 6/6 CTest, jeweils ohne Überspringung. LeakSanitizer war deaktiviert. Der eigenständige Bibliotheksbuild bestand. Der Zephyr-Simulator bestand 6/6 je Profil ohne Überspringung. Gemessene Simulator-Weckzeiten waren 15.200 µs bei einer Grenze von 15.100 µs (IRQ auf der Grenze) und 74.900 µs bei einer Grenze von 74.800 µs (kein IRQ). Beide RX-Profile liefen mit demselben Korpus. Eine nachgebildete IRQ-Erfassung im tatsächlichen Kernel-Timer-ISR belegt die Sichtbarkeit eines Befunds auf der inklusiven Grenze trotz verspätetem Executor. Der Executor wacht ohne diesen IRQ strikt nach der Grenze auf. Ein später IRQ bleibt ohne Entlastung des Airtime-Budgets. Die Stoppfälle prüfen positiven NO_RF-Befund vor synthetischem Trigger, verspätetes Token und erhaltenen Abschluss trotz nicht bestätigter Ruhe. Die Tests aus dem freigegebenen Kern prüfen weitere Stoppreihenfolgen, Zeitdomänenwechsel, Wartezeiten und Intervallrechnung.
+
+Für MeshCore den ZInkCore-Pin per `git archive` in ein separates temporäres Verzeichnis entpacken und dort `python3 zephcore/scripts/board_manifest.py check` und `python3 tests/run.py run` ausführen. Im Baseline-Arbeitsbereich beide Hashlisten mit `sha256sum -c` prüfen. Ergebnis 47/47 Manifeste, 268/268 Hosttests und 12/12 gespeicherte Image-Hashes. Der Klassifikations-Replay umfasst das synthetische 1B-Korpus und positive AX.25-Eingaben. In beiden Offline-Profilen gelangen ausschließlich eindeutige MeshCore-Payloads zum MeshCore-Pfad. Die 23 MeshCore-TX-Vektoren sind im unveränderten Hosttest byte- und zeitgleich. Companion-Verhalten, CAD-TX und MeshCore-TX-Zeitplanung auf Geräten stehen zur Abnahme aus.
+
+## Hardwareabnahme nach dem isolierten Review
+
+Für die Abnahme nach separater Freigabe je ein dediziertes Heltec V3, M1 und T1000-E mit dokumentierter Board- und Chiprevision verwenden. Am T1000-E zusätzlich die LR1110-Firmwareversion erfassen. Eine passive Runde mit kontrolliertem Eingangssignal und nach Fehlerart markiertem Testkorpus beginnt vor aktiven Tests. Aktiver TX erfolgt erst nach Implementierung und Review des chipgebundenen Pfads in einem abgeschirmten oder leitungsgebundenen Messaufbau mit geeignetem Abschluss. Für jede Kombination Baseline und Kandidat aus demselben Pin und passendem Transport, beim Heltec getrennt BLE und Wi-Fi, gegenüberstellen.
+
+| Messschritt | Abnahmekriterium |
+| --- | --- |
+| Passive RX-Matrix | Prüfsummenfehler, CRC-Bit aus, Lesefehler, Headerfehler, abgeschnittene, unbekannte und mehrdeutige Frames führen zu null Stackzustellungen und null TX. Eindeutige MeshCore-Pakete behalten Bytes, RSSI/SNR und Logs. Continuous RX und das vorhandene Duty-Profil getrennt prüfen. |
+| Sendegrenze und CAD | SPI-CS, BUSY, DIO, RF-Hüllkurve und Tokenmarker mit gemeinsamer Zeitbasis erfassen. Je Profil Bandbreite, SF, Präambel, CAD-Symbole, Tickauflösung und Last festhalten. Starts unmittelbar vor, genau auf und nach der Frist prüfen. Nur die erste Kante darf senden. CAD-clear, CAD-busy und fehlender CAD-IRQ bei freiem und belegtem Kanal abdecken. `cad.ceiling` in der Baseline und späteren aktiven Variante mit demselben Funkprofil und Budget vergleichen. |
+| Aktiver Stopp | TX-Ende unmittelbar vor, während und nach Stopp prüfen. SPI-/BUSY-Fehler, fehlenden IRQ, IRQ während Stopp, Reset und ein altes Token am Folgestart separat erzwingen. Gerätetrace muss zeigen, wann PA und RF tatsächlich enden. Bei nicht bestätigter Funkruhe bleibt die Admission gesperrt. NO_RF braucht einen nachweislich verhinderten physischen Trigger. Der geprüfte Endzeitpunkt bleibt der Bezug für T1. |
+| Zephyr-Weckung | Unter normaler und hoher Last jeweils IRQ am letzten erlaubten Tick, verspäteten IRQ und fehlenden IRQ reproduzieren. Heltec mit 10.000 Ticks/s, nRF-Targets mit 32.768 Ticks/s prüfen. Letzter zulässiger Capture muss vor der Manager-Entscheidung sichtbar sein. Fehlt er, folgt genau ein Abschluss nach der Grenze mit voller Reservierung. |
+| Betrieb und Ressourcen | Start mit unbekannter Airtime, Profilwechsel, Rückkehr aus Fehlern und administrative TX-Einstiege mit unabhängiger Intervallrechnung prüfen. Bei BLE-Meldungsverkehr bzw. Wi-Fi-Reconnect und vollen Kontaktlisten Heap-Tiefstand und Stack-Hochwasser messen. Wiederholungen und Belastungsfenster vorab pro Board festschreiben und zusammen mit Rohtraces und Revisionsdaten ablegen. |
+
+Ein nicht qualifizierbarer Start-, Stopp-, Konfigurations- oder Zeitnachweis hält den physischen TX-Einstieg des betroffenen Kandidaten geschlossen. Die abschließende Geräte-, HF- und Anwenderabnahme bleibt offen.
