@@ -368,3 +368,68 @@ Die vollständige Wiederholung folgt den [Befehlen für native Kandidaten](#nati
 - Vier unselektierte Läufe auf `native_sim/native/64` bei 10.000 Ticks/s je 21/21. Zusatzlauf `-test=hardware_cad::*` bei 32.768 Ticks/s mit 7/7 und 14 abgewählten älteren Fällen. Die beiden nativen CAD-Hostläufe decken beide Tickraten ab.
 - `python3 zephcore/scripts/board_manifest.py check` mit 47 Manifesten und null Fehlern. `python3 tests/run.py run` mit 268/268, `integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"` mit 270/270. Beide 0A-Hashlisten mit zusammen 12/12.
 - Die Companion-Matrix verwendet je 16 Pristine-Builds im Vergleich und im korrigierten Stand. Der letzte LR1110-spezifische Stand wurde in allen vier T1000-E-Varianten erneut mit `west build -p always` gebaut. Ressourcen, Kconfig und ELF-Sendeabweisung stehen im [Ressourcenvergleich](RESOURCE_BUDGET.md#nachprüfung-von-7373fbf).
+
+### Nachprüfung von 2de027f
+
+Ausgangsrevision ist `2de027f897cf19aca9363708c1443ae0eaf9ea93`. Die neuen Fälle kompilieren gepinnte native Funktionsdefinitionen mit synthetischem SPI-, BUSY-, GPIO- und Panel-Endpunkt. Auf dem Ausgangsstand enden alle acht Fälle mit der angegebenen Assertion und Exitcode 1. Auf der Korrektur bestehen sie regulär und mit ASan/UBSan.
+
+| Fall | Gezielte Beobachtung am Ausgangsstand |
+| --- | --- |
+| `lr1110-rebuild` | `lora_radio_configure(...) == -EIO` scheitert, weil ein abgelehntes DriveDiosInSleepMode den Wiederaufbau durchlässt. Danach prüft der Fall die abgewiesenen Zwischenbefehle und die vollständige erfolgreiche Wiederholung bei bereits quittiertem Reset. |
+| `lr1110-cad-command` | `test_write(&hal, 0x0218) == LR11XX_STATUS_ERROR` scheitert bei abgelehntem SetCad. Auf der Korrektur wird der erfolgreiche Command-Return erst nach gültigem Post-BUSY-Status erfasst. |
+| `lr1110-irq-race` | `irq == (header \| done) && radio.clear_writes == 2` scheitert. `RX_DONE` wird beim Clear von `HEADER_VALID` eingespielt. |
+| `lr1110-irq-read` | `lr11xx_irq_get(&dev, &irq) == -EIO` scheitert. Ein SPI-Lesefehler mit gesetztem `RX_DONE` wird quittiert und als IRQ 0 behandelt. |
+| `lr1110-irq-status` | Dieselbe Fehler-Assertion scheitert. Die Korrektur verwirft FAIL, PERR, DAT, reservierten Status, Reset und ein unzulässiges IRQ-Bit ohne Clear. |
+| `lr1110-irq-repeat` | `radio.clear_writes == 1 && radio.irq_notes == 1` scheitert nach dem zweiten Aufruf für ein bereits erledigtes IRQ. Der nächste echte Abschluss wird separat verarbeitet. |
+| `lr1110-irq-incomplete` | Die Fehler-Assertion scheitert bei nicht beendbarer IRQ-Nachlese. Die Korrektur zählt und protokolliert den Verlust und hält den RX-/CAD-Pfad gesperrt. |
+| `spim-display-cache` | `display_calls[DRAW] == draws + 1` scheitert beim erneuten Anfordern des vor dem Fehler angezeigten Bilds. Die Korrektur durchläuft erneut Blanking, Weißfüllung, Unblank und realen SPI3-Framebuffer-Flush. Jede der vier Stufen wird auch einzeln mit simuliertem Fehler geprüft. Der Treibertest prüft SPI2 während bestehender SPI3-Sperre. |
+
+Für `west_2de027f` die gepinnten LR1110- und Displayquellen aus dem Archiv der Ausgangsrevision mit `integration/zephyr/zinkcore.patch` und dem damaligen `integration/zephyr/hardware/zink.patch` präparieren. Als `candidate` den gepatchten Prüfbaum aus [Native SPI-/DIO-Kandidaten reproduzieren](#native-spi-dio-kandidaten-reproduzieren) verwenden. Der Fixture-Runner kommt für beide Stände aus der Korrektur. Der erwartete Exitcode allein genügt nur zusammen mit der passenden Assertion aus der Tabelle.
+
+```bash
+export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
+for case in lr1110-rebuild lr1110-cad-command lr1110-irq-{race,read,status,repeat,incomplete} spim-display-cache; do
+  result=0
+  python3 integration/zephyr/tests/test_pinned_native.py "$west_2de027f" "$case" \
+    >"$case-2de027f.log" 2>&1 || result=$?
+  test "$result" -eq 1 || exit 1
+done
+for options in '' --sanitizers; do
+  for case in lr1110 lr1110-{routing,command,clear,reset,rebuild,cad-command} \
+    lr1110-irq-{race,read,status,repeat,incomplete} spim spim-{nss,display,display-cache} cad; do
+    python3 integration/zephyr/tests/test_pinned_native.py "$candidate" "$case" ${options:+$options} || exit 1
+  done
+  python3 integration/zephyr/tests/test_pinned_native.py "$candidate" cad --ticks 32768 ${options:+$options} || exit 1
+done
+```
+
+Die übrigen Prüfungen folgen denselben Host-, Simulator- und Companion-Befehlen wie bei den [nativen Kandidaten](#native-spi-dio-kandidaten-reproduzieren). Linux x86_64, GCC 14.2.0, Python 3.13.5, CMake 3.31.6, Ninja 1.12.1, West 1.5.0 und Zephyr SDK 1.0.1 mit Arm/Xtensa GCC 14.3.0. Verwendet wurden ZInkCore `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` und Zephyr `add26c03d61f469481fefca6256da82a3aff831a` sowie die [eingefrorenen Modul-Pins](baseline/zinkcore-west-resolved.yml).
+
+- Host Release und getrenntes ASan/UBSan mit `-Werror` je 7/7 CTest. Kein CTest übersprungen. Der separate Bibliotheksbuild mit `BUILD_TESTING=OFF` bestand. LeakSanitizer war deaktiviert.
+- Native Treiber-Harnesses 18/18 regulär und 18/18 mit ASan/UBSan einschließlich Ausführung der CAD-Fixture bei beiden Tickraten.
+- Vier unselektierte Läufe auf `native_sim/native/64` bei 10.000 Ticks/s je 21/21. Die 32.768-Ticks/s-Auswertung folgt unten.
+- `python3 zephcore/scripts/board_manifest.py check` mit 47 Manifesten und null Fehlern. `python3 tests/run.py run` 268/268. `integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"` 270/270. Zwei 0A-Hashlisten zusammen 12/12.
+- Die 16 Companion-Varianten wurden auf dem finalen Quellstand im isolierten West-Baum geprüft. Für Heltec stammen die Werte aus frischen `west build -p always`-Läufen über `build-candidates.sh` mit dem jeweiligen Transportfragment. Die nRF-Varianten wurden nach der letzten betroffenen Treiberänderung bis zum Link erneut gebaut. Ressourcen und Sendesperren siehe [Ressourcenvergleich](RESOURCE_BUDGET.md#nachprüfung-von-2de027f).
+
+#### Simulator bei 32.768 Ticks/s
+
+Im Dual-Profil mit Ring bestehen die sieben Fälle aus `hardware_cad`. Der Filter `-test=hardware_cad::*` wählt dabei die folgenden 14 älteren Fälle ab. Jeder davon wurde auf Ausgangsstand und Korrektur separat mit `timeout 12 zephyr.exe "-test=<Suite>::<Test>"` ausgeführt. Beide Stände liefern dieselben neun Erfolge und fünf Fehler. Bei den Fehlern setzt der jeweilige Fall exakte Mikrosekunden-Gleichheit voraus, obwohl ein Tick hier rund 30,52 µs umfasst. Die Assertions wurden nicht geändert. Die Ergebnisse qualifizieren die ältere Suite bei dieser Tickrate nicht vollständig.
+
+| Suite | Test | Einzellauf auf beiden Ständen |
+| --- | --- | --- |
+| adapter | `test_watchdog_wakes_after_equal_poll_without_irq` | Fehlschlag, `now == cutoff`, `test_adapter.c:178` |
+| adapter | `test_boundary_irq_visible_to_late_executor` | Fehlschlag, `now == cutoff`, `test_adapter.c:194` |
+| adapter | `test_capture_during_stop_survives_failed_quiet_and_fences_old_token` | Bestanden |
+| adapter | `test_no_rf_before_trigger` | Bestanden |
+| adapter | `test_late_capture_charges_reservation` | Bestanden |
+| adapter | `test_offline_gate_and_rx` | Bestanden |
+| chip_adapter | `test_boundary_and_missing_irq` | Fehlschlag, `now == cutoff`, `test_chip_adapter.c:344` |
+| chip_adapter | `test_stop_race_and_fault_injection` | Bestanden |
+| chip_adapter | `test_reject_before_trigger_and_uncertain_handoff` | Bestanden |
+| chip_adapter | `test_cad_busy_timeout_and_exclusive_start` | Bestanden |
+| chip_adapter | `test_tx_preparation_failure_across_deadline` | Fehlschlag, `now == tx_dispatch + delay`, `test_chip_adapter.c:501` |
+| chip_adapter | `test_other_preparation_failures` | Bestanden |
+| chip_adapter | `test_cad_start_relative_timing` | Fehlschlag, `cad_started == dispatch + preparation + command`, `test_chip_adapter.c:592` |
+| chip_adapter | `test_owner_and_config_fault_require_restart_guard` | Bestanden |
+
+Diese Nachprüfung erfolgte ohne Gerätezugriff, Flashen und HF-Aussendung. RX-/CAD-only bleibt bis zur unabhängigen Nachprüfung zurückgestellt. Physischer LoRa-TX bleibt gesperrt.

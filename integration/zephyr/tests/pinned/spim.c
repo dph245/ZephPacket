@@ -298,18 +298,32 @@ static int mipi_dbi_command_write(const struct device *dev, const struct mipi_db
 static const struct device *disp_dev;
 static bool disp_initialized, is_epd, disp_on;
 static uint32_t epd_frame_hash, epd_last_frame_hash, epd_partial_count;
+#ifdef DISPLAY_CACHE_VALIDITY
+static bool epd_frame_cache_valid, epd_full_refresh_required;
+#endif
+enum refresh_step { BLANK = 1, WHITE, UNBLANK, DRAW, REFRESH_STEPS };
+static unsigned display_calls[REFRESH_STEPS];
+static enum refresh_step fail_refresh_step;
+
+static int panel_step(enum refresh_step step)
+{
+    ++display_calls[step];
+    return fail_refresh_step == step ? -EIO : 0;
+}
+
 static bool doom_game_is_running(void) { return false; }
 static void epd_sleep(void) {}
 static void color_flush_ops(void) {}
-static int display_blanking_off(const struct device *dev) { return 0; }
-static int display_blanking_on(const struct device *dev) { return 0; }
-static int ssd16xx_fill_ram_white(const struct device *dev) { return 0; }
+static int display_blanking_off(const struct device *dev) { return panel_step(UNBLANK); }
+static int display_blanking_on(const struct device *dev) { return panel_step(BLANK); }
+static int ssd16xx_fill_ram_white(const struct device *dev) { return panel_step(WHITE); }
 static inline int ssd16xx_write_cmd(const struct device *dev, uint8_t cmd,
                              const uint8_t *bytes, size_t len);
 static int cfb_framebuffer_finalize(const struct device *dev)
 {
     const uint8_t data = 0xff;
-    return ssd16xx_write_cmd(dev, 0x24, &data, 1);
+    int ret = panel_step(DRAW);
+    return ret < 0 ? ret : ssd16xx_write_cmd(dev, 0x24, &data, 1);
 }
 #endif
 
@@ -436,9 +450,16 @@ static int test_nss(void)
             CHECK(bus.pulse_us == 10 && bus.competition == -EBUSY);
             CHECK(bus.starts == 0 && !bus.nss && !data.ctx.owned);
 
-            const uint8_t tx[] = {0x02, 0x0a};
-            CHECK(lr11xx_hal_write(&hal, tx, 2, NULL, 0) == LR11XX_HAL_STATUS_ERROR);
-            CHECK(bus.refusals == 1 && bus.starts == 0);
+            const uint8_t blocked[] = {0x0a, 0x0c, 0x19, 0x1a, 0x31};
+            for (size_t i = 0; i < sizeof(blocked); ++i) {
+                const uint8_t tx[] = {0x02, blocked[i]};
+                CHECK(lr11xx_hal_write(&hal, tx, sizeof(tx), NULL, 0) ==
+                      LR11XX_HAL_STATUS_ERROR);
+            }
+            const uint8_t coupled_cad[] = {0x02, 0x0d, 2, 73, 10, 0x10, 0, 0, 0};
+            CHECK(lr11xx_hal_write(&hal, coupled_cad, sizeof(coupled_cad), NULL, 0) ==
+                  LR11XX_HAL_STATUS_ERROR);
+            CHECK(bus.refusals == sizeof(blocked) + 1 && bus.starts == 0);
 
             uint8_t bytes[2] = {0};
             const uint8_t read[] = {0x02, 0x03};
@@ -512,6 +533,35 @@ static int test_display(void)
     disp_dev = &display;
     disp_initialized = is_epd = disp_on = true;
     bus.wait_mode = 2;
+    if (CACHE_CASE) {
+        epd_frame_hash = 42;
+        mc_display_finalize();
+        CHECK(epd_last_frame_hash == 42);
+        for (enum refresh_step step = BLANK; step < REFRESH_STEPS; ++step) {
+            epd_partial_count = CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL - 1;
+            epd_frame_hash = 77;
+            fail_refresh_step = step;
+            mc_display_finalize();
+            CHECK(epd_last_frame_hash == 42);
+
+            const unsigned draws = display_calls[DRAW];
+            const unsigned blanks = display_calls[BLANK];
+            const unsigned fills = display_calls[WHITE];
+            const unsigned unblanks = display_calls[UNBLANK];
+            const unsigned starts = bus.starts;
+            epd_frame_hash = 42; /* Re-request the image cached before failure. */
+            fail_refresh_step = 0;
+            mc_display_finalize();
+            CHECK(display_calls[DRAW] == draws + 1);
+            CHECK(display_calls[BLANK] == blanks + 1 && display_calls[WHITE] == fills + 1);
+            CHECK(display_calls[UNBLANK] == unblanks + 1 && bus.starts == starts + 1);
+            CHECK(epd_last_frame_hash == 42 && epd_partial_count == 0);
+            mc_display_finalize();
+            CHECK(bus.starts == starts + 1 && display_calls[DRAW] == draws + 1);
+        }
+        puts("M1 restores the old image after failure at every full-refresh step");
+        return EXIT_SUCCESS;
+    }
     for (unsigned periodic = 0; periodic < 2; ++periodic) {
         epd_partial_count = periodic ? CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL : 0;
         ++epd_frame_hash;

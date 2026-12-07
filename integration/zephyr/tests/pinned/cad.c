@@ -19,7 +19,7 @@ struct device { int fake; };
 struct gpio_dt_spec { int fake; };
 struct k_spinlock { int fake; };
 typedef int k_spinlock_key_t;
-enum zp_diag_operation { ZP_DIAG_IDLE, ZP_DIAG_CAD, ZP_DIAG_TX, ZP_DIAG_CONFIG };
+enum zp_diag_operation { ZP_DIAG_IDLE, ZP_DIAG_CAD, ZP_DIAG_TX, ZP_DIAG_RX, ZP_DIAG_CONFIG };
 enum zp_diag_kind {
     ZP_DIAG_CAD_START, ZP_DIAG_CAD_HANDOFF, ZP_DIAG_CAD_COMMAND_DONE, ZP_DIAG_IRQ_DROPPED,
     ZP_DIAG_IRQ_LATE, ZP_DIAG_IRQ_DUPLICATE, ZP_DIAG_IRQ_CAPTURED, ZP_DIAG_BUSY_ERROR,

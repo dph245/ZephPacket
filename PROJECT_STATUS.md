@@ -4,6 +4,21 @@ Stand 7. Dezember 2026. **Der Offline-Adapter ist unabhängig nachgeprüft und f
 
 ## Phase 2 – Native SPI-/DIO-Anbindung
 
+Auf `codex/phase2-hardware-binding` steht die Nacharbeit zu `2de027f897cf19aca9363708c1443ae0eaf9ea93`. LR1110-Recovery verlangt bestätigte Board- und Modembefehle und wiederholt bei Fehlern den vollständigen Aufbau. Der IRQ-Pfad sichert gültige Bits vor dem selektiven Clear und liest neue Ereignisse nach. Fehlende Evidenz sperrt RX/CAD und ist diagnostisch sichtbar. Beim M1 erzwingt ein fehlgeschlagener Vollrefresh eine Wiederherstellung auch für den zuletzt erfolgreich gespeicherten Bildhash. [Befehlsmatrix](docs/phase2-zephyr/LR1110_COMMANDS.md) · [ADR](docs/adr/0009-phase2-hardware-binding.md)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Permanente Regressionen | Acht gezielte Fehlschläge auf `2de027f`, acht Erfolge auf der Korrektur. Native Treiber-Harnesses 18/18 regulär und 18/18 mit ASan/UBSan. |
+| ZephPacket-Host | Release und ASan/UBSan je 7/7 CTest, separater Bibliotheksbuild bestanden. Kein CTest übersprungen. LeakSanitizer deaktiviert. |
+| Zephyr-Simulator | 21/21 in allen vier Läufen bei 10.000 Ticks/s. Bei 32.768 Ticks/s 7/7 native CAD-Fälle. Separat 14 ältere Fälle bei 32.768 Ticks/s auf beiden Revisionen, je neun bestanden und fünf bekannte Timing-Assertions fehlgeschlagen. |
+| MeshCore-Regression | 47 Boardmanifeste ohne Fehler. 268/268 gepinnte ZInkCore-Hostfälle, 270/270 mit RX-Replay und 12/12 gespeicherte 0A-Hashwerte. |
+| Companion-Builds | 16/16 Varianten für M1, T1000-E, Heltec BLE und Heltec Wi-Fi. [Ressourcen und ELF-Sperrbelege](docs/RESOURCE_BUDGET.md#nachprüfung-von-2de027f) |
+| Gerätegrenze | RX-/CAD-only bleibt bis zur unabhängigen Nachprüfung zurückgestellt. Physischer LoRa-TX bleibt gesperrt. Gerätezugriff, Flashen und HF waren nicht Teil des Prüfstands. |
+
+`AGENTS.md` hält vollständige LR1110-Recovery, selektiven IRQ-Clear und M1-Cache-Invalidierung dauerhaft fest. [Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-2de027f)
+
+### Historischer Prüfstand zur Review von 7373fbf
+
 Auf `codex/phase2-hardware-binding` steht die Nacharbeit zur unabhängigen Review von `7373fbfc4b5eb3f0a48751c3d44ef339091d9b2e`. Der LR1110 verlangt Chipbestätigung für DIO1-Routing und IRQ-Clear, propagiert Fehler in alle drei RX-Pfade und gibt RX/CAD erst nach geprüfter Recovery und Konfiguration wieder frei. Die Resetursache wird vor der expliziten Quittierung gesichert. Beim M1 gibt SSD16xx NSS-Freigabefehler weiter. Die E-Paper-Oberfläche übernimmt den Bildhash erst nach erfolgreichem Refresh. [ADR](docs/adr/0009-phase2-hardware-binding.md) · [Hardwareabnahmeplan](docs/phase2-zephyr/HARDWARE_REVIEW.md)
 
 | Prüfung | Ergebnis |

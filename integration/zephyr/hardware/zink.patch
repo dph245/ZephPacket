@@ -27,7 +27,7 @@
  	int8_t cad_peak_offset;
 --- a/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
 +++ b/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
-@@ -323,135 +323,61 @@
+@@ -323,135 +323,62 @@
  
  /* -- CAD -- */
  
@@ -56,7 +56,8 @@
 +
  	if (ret < 0) {
 +		zp_hw_io_error(ret, false);
-+		zc->candidate_locked = zp_hw_cad_recover(dev, &ops->candidate_cad) < 0;
++		const int recovered = zp_hw_cad_recover(dev, &ops->candidate_cad);
++		zc->candidate_locked |= recovered < 0;
 +		common->configured = !zc->candidate_locked;
  		return ret;
  	}
@@ -195,7 +196,7 @@
  	k_mutex_lock(&common->lock, K_FOREVER);
  
  	if (!common->configured) {
-@@ -459,12 +385,14 @@
+@@ -459,12 +386,14 @@
  		goto unlock;
  	}
  
@@ -211,7 +212,7 @@
  
  	if (common->op == LORA_RADIO_OP_CAD) {
  		/* Back to rest: the caller re-enters its reception */
-@@ -482,77 +410,51 @@
+@@ -482,77 +411,51 @@
  {
  	bool in_rx;
  
@@ -312,7 +313,7 @@
  
  	if (ret > 0 && !in_rx) {
  		/* No reception to stay in: the radio went to rest, so there is
-@@ -592,104 +494,8 @@
+@@ -592,104 +495,8 @@
  int lora_radio_zc_send_async(const struct device *dev, uint8_t *data_buf, uint32_t data_len,
  			     struct k_poll_signal *async)
  {
@@ -532,43 +533,101 @@
  #include <zephyr/kernel.h>
  #include <zephyr/logging/log.h>
  #include <string.h>
-@@ -105,6 +106,9 @@
+@@ -105,6 +106,8 @@
  	/* The chip is known to be in STDBY_RC (a packet ended the reception, or
  	 * a standby was issued), so the next RX entry needs no SetStandby. */
  	bool in_standby;
 +	bool dio1_routed;
-+	bool candidate_reset_pending;
 +	uint8_t last_reset_status;
  
  	/* The interrupt status as read, before irq_get() filtered it */
  	uint32_t last_irq_raw;
-@@ -223,16 +227,78 @@
+@@ -201,18 +204,6 @@
+ /* Keep the IRQ and RF-switch DIOs driven while the chip sleeps, including the
+  * sleep phase of SetRxDutyCycle; undriven, the IRQ line can float into a false
+  * DIO1 edge (LLD 04 §19). A reset clears it, so every init path calls this. */
+-static void lr11xx_apply_dio_sleep_drive(struct lr11xx_data *data)
+-{
+-	if (!data->drive_dio_in_sleep) {
+-		return;
+-	}
+-
+-	if (lr11xx_system_drive_dio_in_sleep_mode(&data->hal_ctx, true) !=
+-	    LR11XX_STATUS_OK) {
+-		LOG_WRN("DriveDiosInSleepMode failed");
+-	}
+-}
+-
+ static inline int lr11xx_status(lr11xx_status_t st)
+ {
+ 	return st == LR11XX_STATUS_OK ? 0 : -EIO;
+@@ -223,59 +214,45 @@
  	return op == LORA_RADIO_OP_RX || op == LORA_RADIO_OP_RX_DUTY_CYCLE;
  }
  
+-/* ── Hardware reset (BUSY stuck recovery) ───────────────────────────── */
+-
+-static void lr11xx_hardware_reset(struct lr11xx_data *data,
+-				  const struct lr11xx_config *cfg)
+-{
+-	void *ctx = &data->hal_ctx;
+-
+-	LOG_INF("LR1110 hardware reset (BUSY stuck recovery)");
+-
+-	lr11xx_hal_reset(ctx);
+-
+-	/* TCXO */
+-	if (cfg->tcxo_voltage_mv > 0) {
+-		lr11xx_system_set_tcxo_mode(ctx, get_tcxo_voltage(cfg->tcxo_voltage_mv),
+-					    lr11xx_tcxo_steps(cfg));
+-	}
+-
+-	lr11xx_system_set_reg_mode(ctx, LR11XX_SYSTEM_REG_MODE_DCDC);
+-
+-	/* RF switch */
+-	lr11xx_system_rfswitch_cfg_t rfsw = {
+-		.enable  = cfg->rfswitch_enable,
+-		.standby = cfg->rfswitch_standby,
+-		.rx      = cfg->rfswitch_rx,
+-		.tx      = cfg->rfswitch_tx,
+-		.tx_hp   = cfg->rfswitch_tx_hp,
+-		.tx_hf   = 0,
+-		.gnss    = cfg->rfswitch_gnss,
+-		.wifi    = 0,
+-	};
+-	lr11xx_system_set_dio_as_rf_switch(ctx, &rfsw);
+-
+-	lr11xx_apply_dio_sleep_drive(data);
+-
+-	lr11xx_system_calibrate(ctx, 0x3F);
+-
+-	/* Tight ±2 MHz image calibration around actual frequency */
+-	uint16_t freq_mhz = data->modem_cfg.frequency / 1000000;
+-	lr11xx_system_calibrate_image_in_mhz(ctx, freq_mhz - 2, freq_mhz + 2);
+-
+-	lr11xx_radio_set_rx_tx_fallback_mode(ctx, LR11XX_RADIO_FALLBACK_STDBY_RC);
+-
+-	lr11xx_radio_set_pkt_type(ctx, LR11XX_RADIO_PKT_TYPE_LORA);
+-
+-	lr11xx_system_clear_errors(ctx);
+-	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
+-
+-	/* RX boost lost on hardware reset — flag it for re-apply in
+-	 * start_rx after modem config (where radio is fully configured). */
+-	data->rx_boost_applied = false;
+-	data->in_standby = true;
+-
+-	lr11xx_hal_enable_dio1_irq(&data->hal_ctx);
 +/* Stat1 uses bits [3:1]; only CMD_OK supplies a status/IRQ word after a write. */
 +static bool lr11xx_status_ok(const uint8_t status[6])
 +{
-+	return ((status[0] >> 1) & 7U) == 2U;
++	return (status[0] & 0xfeU) == 4U;
 +}
 +
 +static int lr11xx_read_status(struct lr11xx_data *data, uint8_t status[6])
 +{
 +	return lr11xx_hal_direct_read(&data->hal_ctx, status, 6) ==
 +		LR11XX_HAL_STATUS_OK ? 0 : -EIO;
-+}
-+
-+/* During recovery require chip acceptance of the board settings restored
-+ * after reset. Cold initialization retains its pinned compatibility behavior. */
-+static int lr11xx_config_write(struct lr11xx_data *data, lr11xx_status_t result, bool startup)
-+{
-+	uint8_t status[6];
-+
-+	if (startup) {
-+		return 0;
-+	}
-+	return lr11xx_status(result) == 0 && lr11xx_read_status(data, status) == 0 &&
-+		lr11xx_status_ok(status) && (status[1] >> 4) == 0U ? 0 : -EIO;
 +}
 +
 +static int lr11xx_ack_reset(struct lr11xx_data *data, uint8_t reset)
@@ -586,7 +645,7 @@
 +	if (reset > 6U ||
 +	    lr11xx_system_clear_reset_status_info(&data->hal_ctx) != LR11XX_STATUS_OK ||
 +	    lr11xx_read_status(data, status) < 0 || !lr11xx_status_ok(status) ||
-+	    (status[1] >> 4) != 0U) {
++	    (status[1] >> 4) != 0U || (status[1] & 0x0f) != 3U) {
 +		return -EIO;
 +	}
 +	return 0;
@@ -598,53 +657,10 @@
 +
 +	return lr11xx_read_status(data, status) < 0 ? -EIO :
 +		lr11xx_ack_reset(data, status[1] >> 4);
-+}
-+
-+static void lr11xx_block_rx(struct lr11xx_data *data);
-+
- /* ── Hardware reset (BUSY stuck recovery) ───────────────────────────── */
- 
--static void lr11xx_hardware_reset(struct lr11xx_data *data,
-+static int lr11xx_hardware_reset(struct lr11xx_data *data,
- 				  const struct lr11xx_config *cfg)
- {
- 	void *ctx = &data->hal_ctx;
- 
- 	LOG_INF("LR1110 hardware reset (BUSY stuck recovery)");
- 
--	lr11xx_hal_reset(ctx);
-+	data->dio1_routed = false;
-+	if (lr11xx_hal_reset(ctx) != LR11XX_HAL_STATUS_OK ||
-+	    lr11xx_ack_current_reset(data) < 0) {
-+		lr11xx_block_rx(data);
-+		data->candidate_reset_pending = true;
-+		return -EIO;
-+	}
- 
- 	/* TCXO */
- 	if (cfg->tcxo_voltage_mv > 0) {
-@@ -268,7 +334,11 @@
- 	lr11xx_radio_set_pkt_type(ctx, LR11XX_RADIO_PKT_TYPE_LORA);
- 
- 	lr11xx_system_clear_errors(ctx);
--	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
-+	if (lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK) != LR11XX_STATUS_OK) {
-+		lr11xx_block_rx(data);
-+		data->candidate_reset_pending = true;
-+		return -EIO;
-+	}
- 
- 	/* RX boost lost on hardware reset — flag it for re-apply in
- 	 * start_rx after modem config (where radio is fully configured). */
-@@ -276,6 +346,7 @@
- 	data->in_standby = true;
- 
- 	lr11xx_hal_enable_dio1_irq(&data->hal_ctx);
-+	return 0;
  }
  
  /* ── Apply modem configuration ──────────────────────────────────────── */
-@@ -290,7 +361,51 @@
+@@ -290,14 +267,62 @@
  	return zc_lora_ldro((uint8_t)mc->datarate, bw_hz);
  }
  
@@ -654,6 +670,7 @@
 +	data->common.configured = false;
 +	data->zc.candidate_locked = true;
 +	data->dio1_routed = false;
++	data->in_standby = false;
 +	/* The caller retains the original error if masking also fails. */
 +	gpio_pin_interrupt_configure_dt(&data->hal_ctx.dio1, GPIO_INT_DISABLE);
 +}
@@ -697,7 +714,49 @@
  				      const struct lr11xx_config *cfg,
  				      bool tx_mode)
  {
-@@ -337,20 +452,7 @@
+ 	void *ctx = &data->hal_ctx;
+ 	struct lora_modem_config *mc = &data->modem_cfg;
+ 
+-	lr11xx_radio_set_rf_freq(ctx, mc->frequency);
++	if (lr11xx_radio_set_rf_freq(ctx, mc->frequency) != LR11XX_STATUS_OK) {
++		lr11xx_block_rx(data);
++		return -EIO;
++	}
+ 
+ 	lr11xx_radio_mod_params_lora_t mod = {
+ 		.sf   = (lr11xx_radio_lora_sf_t)mc->datarate,
+@@ -305,7 +330,10 @@
+ 		.cr   = cr_enum_to_lr11xx(mc->coding_rate),
+ 		.ldro = lr11xx_ldro(mc),
+ 	};
+-	lr11xx_radio_set_lora_mod_params(ctx, &mod);
++	if (lr11xx_radio_set_lora_mod_params(ctx, &mod) != LR11XX_STATUS_OK) {
++		lr11xx_block_rx(data);
++		return -EIO;
++	}
+ 
+ 	lr11xx_radio_pkt_params_lora_t pkt = {
+ 		.preamble_len_in_symb = mc->preamble_len,
+@@ -316,9 +344,15 @@
+ 		.iq = mc->iq_inverted ? LR11XX_RADIO_LORA_IQ_INVERTED
+ 				      : LR11XX_RADIO_LORA_IQ_STANDARD,
+ 	};
+-	lr11xx_radio_set_lora_pkt_params(ctx, &pkt);
+-
+-	lr11xx_radio_set_lora_sync_word(ctx, mc->public_network ? 0x34 : 0x12);
++	if (lr11xx_radio_set_lora_pkt_params(ctx, &pkt) != LR11XX_STATUS_OK) {
++		lr11xx_block_rx(data);
++		return -EIO;
++	}
++
++	if (lr11xx_radio_set_lora_sync_word(ctx, mc->public_network ? 0x34 : 0x12) != LR11XX_STATUS_OK) {
++		lr11xx_block_rx(data);
++		return -EIO;
++	}
+ 
+ 	if (tx_mode) {
+ 		/* PA config BEFORE TX params — the power byte in SetTxParams
+@@ -337,20 +371,7 @@
  					   LR11XX_RADIO_RAMP_48_US);
  	}
  
@@ -719,61 +778,277 @@
  }
  
  static uint32_t lr11xx_airtime(const struct device *dev, uint32_t data_len);
-@@ -394,11 +496,14 @@
- 	struct lr11xx_data *data = dev->data;
- 	const struct lr11xx_config *cfg = dev->config;
+@@ -387,101 +408,202 @@
+ 	lora_radio_irq(dev);
+ }
  
+-/* Standby wakes the chip from any sleep, and is the sanctioned end of a duty
+- * cycle (UM §7.2.6). A chip that will not take it gets a hardware reset. */
++static int lr11xx_candidate_verify_standby(const struct device *dev);
++static int lr11xx_standby_status(struct lr11xx_data *data, uint8_t status[6]);
++static int lr11xx_read_irq(struct lr11xx_data *data, uint32_t *irq, bool *standby);
++
++static const uint32_t lr11xx_rx_terminal = LR11XX_SYSTEM_IRQ_RX_DONE |
++	LR11XX_SYSTEM_IRQ_CRC_ERROR | LR11XX_SYSTEM_IRQ_TIMEOUT;
++
++/* Wake with Standby RC. A pending completion still belongs to the receiver
++ * being claimed, even if it arrived while the standby command was in flight. */
+ static int lr11xx_wake(const struct device *dev)
+ {
+ 	struct lr11xx_data *data = dev->data;
+-	const struct lr11xx_config *cfg = dev->config;
+-
++	const bool was_rx = op_is_rx(data->common.op);
++	uint8_t status[6];
++	uint32_t irq;
++	bool standby;
++
 +	if (data->zc.candidate_locked) {
 +		return -EIO;
 +	}
  	data->hal_ctx.radio_is_sleeping = true;
- 	if (lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC) !=
- 	    LR11XX_STATUS_OK) {
- 		LOG_ERR("standby failed — triggering HW reset");
+-	if (lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC) !=
+-	    LR11XX_STATUS_OK) {
+-		LOG_ERR("standby failed — triggering HW reset");
 -		lr11xx_hardware_reset(data, cfg);
-+		return lr11xx_hardware_reset(data, cfg);
- 	}
- 	data->in_standby = true;
+-	}
+-	data->in_standby = true;
++	if (lr11xx_standby_status(data, status) < 0 || (status[1] >> 4) != 0U ||
++	    (was_rx && (lr11xx_read_irq(data, &irq, &standby) < 0 || !standby))) {
++		lr11xx_block_rx(data);
++		if (was_rx) {
++			zp_hw_lr1110_irq_lost(-EIO);
++			lora_radio_op_abort(dev, -EIO);
++		}
++		return -EIO;
++	}
++	if (was_rx && (irq & lr11xx_rx_terminal)) {
++		lora_radio_irq(dev);
++		return -EBUSY;
++	}
  	return 0;
-@@ -418,9 +523,10 @@
+ }
+ 
+-/* At rest the chip stays in STDBY_RC, where every operation leaves it */
++/* There is no separate chip sleep command on operation release. */
+ static int lr11xx_sleep(const struct device *dev)
+ {
+-	struct lr11xx_data *data = dev->data;
+-
+-	data->in_standby = true;
++	ARG_UNUSED(dev);
+ 	return 0;
+ }
+ 
++/* Standby recovery may inspect a reset latch, but only configuration can
++ * acknowledge it and restore the settings. */
++static int lr11xx_standby_status(struct lr11xx_data *data, uint8_t status[6])
++{
++	const int sent = lr11xx_status(lr11xx_system_set_standby(&data->hal_ctx,
++								LR11XX_SYSTEM_STANDBY_CFG_RC));
++	const int read = lr11xx_read_status(data, status);
++
++	data->in_standby = sent == 0 && read == 0 && lr11xx_status_ok(status) &&
++			   (status[1] & 0x0f) == 3U;
++	return data->in_standby ? 0 : -EIO;
++}
++
+ static int lr11xx_stop(const struct device *dev, enum lora_radio_op op)
+ {
  	struct lr11xx_data *data = dev->data;
++	uint8_t status[6];
  
  	ARG_UNUSED(op);
 -	data->in_standby = true;
 -	return lr11xx_status(lr11xx_system_set_standby(&data->hal_ctx,
 -						       LR11XX_SYSTEM_STANDBY_CFG_RC));
-+	int ret = lr11xx_status(lr11xx_system_set_standby(&data->hal_ctx,
-+							 LR11XX_SYSTEM_STANDBY_CFG_RC));
-+	data->in_standby = ret == 0;
-+	return ret;
- }
- 
- /* Read and clear the interrupts. Always clear ALL: the LR1110 raises CMD_ERROR
-@@ -435,7 +541,10 @@
- 	lr11xx_status_t rc = lr11xx_system_get_irq_status(&data->hal_ctx, &raw);
- 	uint32_t irq;
- 
+-}
+-
+-/* Read and clear the interrupts. Always clear ALL: the LR1110 raises CMD_ERROR
+- * when ClearIrq's mask excludes that bit (all FW versions). A header error
+- * while our own header is valid is a foreign signal over our packet, not its
+- * end, so it is not reported. A failed read reports nothing: the DIO1 line
+- * stays high and irq_rearm() reads again. */
+-static int lr11xx_irq_get(const struct device *dev, uint32_t *irq_out)
+-{
+-	struct lr11xx_data *data = dev->data;
+-	lr11xx_system_irq_mask_t raw = 0;
+-	lr11xx_status_t rc = lr11xx_system_get_irq_status(&data->hal_ctx, &raw);
+-	uint32_t irq;
+-
 -	lr11xx_system_clear_irq_status(&data->hal_ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
-+	if (lr11xx_clear_irq(data, LR11XX_SYSTEM_IRQ_ALL_MASK) < 0) {
-+		*irq_out = 0;
+-	if (rc != LR11XX_STATUS_OK) {
+-		LOG_ERR("Failed to read IRQ status (rc=%d)", rc);
+-		*irq_out = 0;
+-		return 0;
+-	}
+-
+-	/* CMD_ERROR is benign on this firmware; ERROR (bit 23) is a real fault. */
+-	if (raw & LR11XX_SYSTEM_IRQ_ERROR) {
+-		LOG_ERR("IRQ hardware ERROR: 0x%08x", raw);
+-	}
+-	if (raw != 0) {
+-		data->dio1_stuck_count = 0;
+-	}
+-
+-	data->last_irq_raw = raw;
+-	irq = raw;
++	int ret = lr11xx_standby_status(data, status);
++
++	if (ret < 0 || (status[1] >> 4) != 0U) {
++		data->in_standby = false;
++		data->zc.candidate_locked = true;
++		data->common.configured = false;
 +		return -EIO;
 +	}
- 	if (rc != LR11XX_STATUS_OK) {
- 		LOG_ERR("Failed to read IRQ status (rc=%d)", rc);
- 		*irq_out = 0;
-@@ -471,7 +580,10 @@
- 	struct lr11xx_data *data = dev->data;
- 	const struct lr11xx_config *cfg = dev->config;
- 
--	lr11xx_hardware_reset(data, cfg);
-+	if (data->zc.candidate_locked || lr11xx_hardware_reset(data, cfg) < 0) {
-+		lora_radio_op_abort(dev, -EIO);
-+		return;
++	return 0;
++}
++
++/* Null reads report the IRQ latch without acknowledging it. */
++static int lr11xx_read_irq(struct lr11xx_data *data, uint32_t *irq, bool *standby)
++{
++	uint8_t status[6];
++
++	if (lr11xx_read_status(data, status) < 0 || !lr11xx_status_ok(status) ||
++	    (status[1] >> 4) != 0U || (status[1] & 1U) == 0U ||
++	    (status[1] & 0x0e) == 0x0e) {
++		return -EIO;
 +	}
++	const uint32_t raw = sys_get_be32(&status[2]);
++	if ((raw & ~(uint32_t)LR11XX_SYSTEM_IRQ_ALL_MASK) != 0U) {
++		return -EIO;
++	}
++	*irq = raw;
++	*standby = (status[1] & 0x0e) == 2U;
++	return 0;
++}
++
++static int lr11xx_irq_finish(const struct device *dev, uint32_t raw, bool standby,
++			     uint32_t *irq_out)
++{
++	struct lr11xx_data *data = dev->data;
++	uint32_t irq = raw;
++
+ 	if ((irq & LR11XX_SYSTEM_IRQ_HEADER_ERROR) &&
+ 	    ((irq & LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID) || data->zc.rx_packet_active)) {
+ 		irq &= ~LR11XX_SYSTEM_IRQ_HEADER_ERROR;
+ 	}
+-
+-	lora_radio_zc_irq_note(dev, irq);
++	/* A receive completion must belong to a stopped single-shot receiver.
++	 * A non-terminal header error can leave the chip listening. */
++	if (op_is_rx(data->common.op) && !standby) {
++		if (irq & (LR11XX_SYSTEM_IRQ_RX_DONE | LR11XX_SYSTEM_IRQ_CRC_ERROR |
++			   LR11XX_SYSTEM_IRQ_TIMEOUT)) {
++			return -EIO;
++		}
++		irq &= ~LR11XX_SYSTEM_IRQ_HEADER_ERROR;
++	}
++	if (raw & LR11XX_SYSTEM_IRQ_ERROR) {
++		return -EIO;
++	}
++	if (raw != 0U) {
++		data->dio1_stuck_count = 0;
++		data->in_standby = standby;
++		lora_radio_zc_irq_note(dev, irq);
++	}
+ 	*irq_out = irq;
+ 	return 0;
+ }
  
- 	if (op_is_rx(data->common.op)) {
- 		if (lr11xx_rx_prepare(dev) < 0) {
-@@ -516,7 +628,10 @@
+-static int lr11xx_rx_prepare(const struct device *dev);
+-
+-/* Hardware reset, then back to the operation in flight: a reception is
+- * re-entered, anything else ends. Lock held. */
++/* The operation mutex spans every read and W1C. The GPIO edge is only a wakeup.
++ * Drain newly latched bits before handing a terminal result to code that can
++ * rearm. RX returns to standby after one packet, so RX_DONE cannot relatch for
++ * another frame between the read and its selective clear. */
++static int lr11xx_irq_get(const struct device *dev, uint32_t *irq_out)
++{
++	struct lr11xx_data *data = dev->data;
++	const uint32_t terminal = LR11XX_SYSTEM_IRQ_RX_DONE | LR11XX_SYSTEM_IRQ_CRC_ERROR |
++				  LR11XX_SYSTEM_IRQ_TIMEOUT;
++	uint32_t seen = 0U;
++	int ret = -EIO;
++
++	if (data->zc.candidate_locked) {
++		return -EIO;
++	}
++	for (unsigned int pass = 0; pass < 5U; ++pass) {
++		uint32_t raw;
++		bool standby;
++		int level;
++
++		ret = lr11xx_read_irq(data, &raw, &standby);
++		if (ret < 0) {
++			break;
++		}
++		if (raw != 0U) {
++			if ((seen & raw & terminal) != 0U) {
++				ret = -EIO;
++				break;
++			}
++			seen |= raw;
++			data->last_irq_raw = seen;
++			/* Include CMD_ERROR for the LR1110 partial-ClearIrq quirk.
++			 * It is housekeeping only and is never packet evidence. */
++			ret = lr11xx_clear_irq(data, raw | LR11XX_SYSTEM_IRQ_CMD_ERROR);
++			if (ret < 0) {
++				break;
++			}
++			continue;
++		}
++		level = gpio_pin_get_dt(&data->hal_ctx.dio1);
++		if (level == 0) {
++			ret = lr11xx_irq_finish(dev, seen, standby, irq_out);
++			if (ret == 0) {
++				return 0;
++			}
++			break;
++		}
++		if (level < 0) {
++			ret = level;
++			break;
++		}
++	}
++	/* The caller aborts the operation. While locked, its stale-IRQ cleanup
++	 * cannot clear the latch. Explicit recovery may discard it in standby. */
++	LOG_ERR("LR1110 IRQ evidence unavailable: captured=0x%08x error=%d", seen, ret);
++	zp_hw_lr1110_irq_lost(ret < 0 ? ret : -EIO);
++	lr11xx_block_rx(data);
++	return ret < 0 ? ret : -EIO;
++}
++
++/* A wedged radio requires a physical reset, then explicit configuration.
++ * Never rearm the old reception after destroying its IRQ state. */
+ static void lr11xx_recover(const struct device *dev)
+ {
+ 	struct lr11xx_data *data = dev->data;
+-	const struct lr11xx_config *cfg = dev->config;
+-
+-	lr11xx_hardware_reset(data, cfg);
+-
+-	if (op_is_rx(data->common.op)) {
+-		if (lr11xx_rx_prepare(dev) < 0) {
+-			lora_radio_op_abort(dev, -EIO);
+-			return;
+-		}
+-		lora_radio_rx_restart(dev);
+-	} else if (data->common.op != LORA_RADIO_OP_NONE) {
+-		lora_radio_op_abort(dev, -EIO);
+-	}
++
++	zp_hw_lr1110_irq_lost(-EIO);
++	lr11xx_block_rx(data);
++	if (lr11xx_hal_reset(&data->hal_ctx) != LR11XX_HAL_STATUS_OK) {
++		LOG_ERR("LR1110 hardware reset failed");
++	}
++	lora_radio_op_abort(dev, -EIO);
+ }
+ 
+ /* DIO1 still high after a pass: a new IRQ arrived meanwhile, and the
+@@ -516,7 +638,10 @@
  	lr11xx_hal_disable_dio1_irq(&data->hal_ctx);
  
  	/* Apply TX config */
@@ -785,27 +1060,46 @@
  
  	/* Set TX packet length */
  	lr11xx_radio_pkt_params_lora_t pkt = {
-@@ -568,9 +683,16 @@
+@@ -564,84 +689,114 @@
+  * RX boost, written once. Not re-applied per re-arm: the LR11xx retains its
+  * configuration across the duty-cycle sleep (UM §7.2.6); only the SX126x
+  * needs a retention list. Do not port that fix here by analogy. */
++static int lr11xx_apply_rx_boost(struct lr11xx_data *data)
++{
++	if (!data->rx_boost_applied &&
++	    lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, data->rx_boost_enabled) !=
++		LR11XX_STATUS_OK) {
++		lr11xx_block_rx(data);
++		return -EIO;
++	}
++	data->rx_boost_applied = true;
++	return 0;
++}
++
+ static int lr11xx_rx_prepare(const struct device *dev)
  {
  	struct lr11xx_data *data = dev->data;
- 	const struct lr11xx_config *cfg = dev->config;
+-	const struct lr11xx_config *cfg = dev->config;
 -
 -	lr11xx_system_clear_irq_status(&data->hal_ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
 -	lr11xx_apply_modem_config(data, cfg, false);
-+	int ret;
+-
+-	if (data->rx_boost_enabled && !data->rx_boost_applied) {
+-		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, true);
+-		data->rx_boost_applied = true;
+-	}
+-
+-	return 0;
 +
 +	if (data->zc.candidate_locked) {
 +		return -EIO;
 +	}
++	const int ret = lr11xx_apply_modem_config(data, dev->config, false);
 +
-+	ret = lr11xx_apply_modem_config(data, cfg, false);
-+	if (ret < 0) {
-+		return ret;
-+	}
++	return ret < 0 ? ret : lr11xx_apply_rx_boost(data);
+ }
  
- 	if (data->rx_boost_enabled && !data->rx_boost_applied) {
- 		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, true);
-@@ -584,25 +706,56 @@
+ /* Out of whatever the chip is doing, unless it is known to be in standby
   * already (after a packet the loop falls back to STDBY_RC): free on the
   * per-packet path, and the remedy UM §7.2.6 prescribes where a duty cycle may
   * still run. A chip that rejects it will not take a reception either. */
@@ -836,6 +1130,23 @@
 -	    s1.command_status != LR11XX_SYSTEM_CMD_STATUS_OK &&
 -	    s1.command_status != LR11XX_SYSTEM_CMD_STATUS_DATA) {
 -		LOG_WRN("standby rejected (cmd=%d) before RX entry", (int)s1.command_status);
+-		return -EIO;
+-	}
+-	return 0;
+-}
+-
+-/* Listen for timeout_ms, continuous when 0. Continuous RX is checked, as no
+- * duty cycle makes the poll a hazard; a chip that did not enter RX gets one
+- * full re-entry. */
+-static int lr11xx_rx_start(const struct device *dev, uint32_t timeout_ms)
+-{
+-	struct lr11xx_data *data = dev->data;
+-	const struct lr11xx_config *cfg = dev->config;
+-	void *ctx = &data->hal_ctx;
+-	/* 0xFFFFFF is the RTC-step value for continuous RX; set_rx() converts
+-	 * from ms and would overflow to ~131 s. */
+-	uint32_t steps = timeout_ms == 0 ? 0xFFFFFFU : zc_lora_ms_to_steps24(timeout_ms, 32768U);
+-	lr11xx_system_stat2_t s2 = { 0 };
 +	int ret = lr11xx_stop(dev, LORA_RADIO_OP_RX);
 +
 +	if (ret == 0) {
@@ -850,16 +1161,19 @@
 +static int lr11xx_rx_irq_arm(const struct device *dev)
 +{
 +	struct lr11xx_data *data = dev->data;
-+	int ret;
-+
+ 	int ret;
+ 
+-	ret = lr11xx_rx_enter_standby(data);
 +	if (data->zc.candidate_locked) {
- 		return -EIO;
- 	}
--	return 0;
++		return -EIO;
++	}
 +
 +	ret = lr11xx_candidate_disarm(dev);
 +	if (ret == 0 && !data->dio1_routed) {
 +		ret = lr11xx_route_dio1(data);
++	}
++	if (ret == 0) {
++		ret = lr11xx_apply_rx_boost(data);
 +	}
 +	if (ret == 0) {
 +		ret = lr11xx_candidate_fence(dev);
@@ -868,56 +1182,60 @@
 +		lora_radio_zc_rx_reset(dev);
 +		ret = zp_hw_dio_arm(&data->hal_ctx.dio1);
 +	}
-+	if (ret < 0) {
+ 	if (ret < 0) {
+-		return ret;
+-	}
+-
+-	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
+-	lora_radio_zc_rx_reset(dev);
+-
+-	ret = lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(ctx, steps));
 +		lr11xx_block_rx(data);
 +	}
 +	return ret;
- }
- 
- /* Listen for timeout_ms, continuous when 0. Continuous RX is checked, as no
-@@ -619,13 +772,15 @@
- 	lr11xx_system_stat2_t s2 = { 0 };
- 	int ret;
- 
--	ret = lr11xx_rx_enter_standby(data);
-+	ret = lr11xx_rx_enter_standby(dev);
- 	if (ret < 0) {
- 		return ret;
- 	}
- 
--	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
--	lora_radio_zc_rx_reset(dev);
-+	ret = lr11xx_rx_irq_arm(dev);
-+	if (ret < 0) {
-+		return ret;
-+	}
- 
- 	ret = lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(ctx, steps));
++}
++
++/* No host timeout still means one packet per chip operation. Shared RX
++ * restarts after delivery. Clamp a bounded timeout below continuous mode. */
++static int lr11xx_start_single_rx(struct lr11xx_data *data, uint32_t steps)
++{
++	int ret = lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(
++		&data->hal_ctx, MIN(steps, 0xFFFFFEU)));
++
  	data->in_standby = false;
-@@ -636,10 +791,19 @@
- 	if (lr11xx_system_get_status(ctx, NULL, &s2, NULL) == LR11XX_STATUS_OK &&
- 	    s2.chip_mode != LR11XX_SYSTEM_CHIP_MODE_RX) {
- 		LOG_WRN("RX entry: chip is in mode %d, not RX — full re-entry", (int)s2.chip_mode);
+ 	if (ret < 0) {
+-		return ret;
+-	}
+-
+-	if (lr11xx_system_get_status(ctx, NULL, &s2, NULL) == LR11XX_STATUS_OK &&
+-	    s2.chip_mode != LR11XX_SYSTEM_CHIP_MODE_RX) {
+-		LOG_WRN("RX entry: chip is in mode %d, not RX — full re-entry", (int)s2.chip_mode);
 -		lr11xx_system_set_standby(ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
 -		lr11xx_apply_modem_config(data, cfg, false);
 -		lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
-+		ret = lr11xx_rx_enter_standby(dev);
-+		if (ret < 0) {
-+			return ret;
-+		}
-+		ret = lr11xx_apply_modem_config(data, cfg, false);
-+		if (ret == 0) {
-+			ret = lr11xx_rx_irq_arm(dev);
-+		}
-+		if (ret < 0) {
-+			return ret;
-+		}
- 		ret = lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(ctx, steps));
-+		data->in_standby = false;
- 	}
- 
+-		ret = lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(ctx, steps));
+-	}
+-
++		lr11xx_block_rx(data);
++	}
++	return ret;
++}
++
++static int lr11xx_rx_start(const struct device *dev, uint32_t timeout_ms)
++{
++	struct lr11xx_data *data = dev->data;
++	int ret = lr11xx_rx_enter_standby(dev);
++
++	if (ret == 0) {
++		ret = lr11xx_rx_irq_arm(dev);
++	}
++	if (ret == 0) {
++		ret = lr11xx_start_single_rx(data, zc_lora_ms_to_steps24(timeout_ms, 32768U));
++	}
  	return ret;
-@@ -663,13 +827,15 @@
+ }
+ 
+@@ -663,17 +818,22 @@
  	rx_steps = CLAMP(rx_steps, 1U, 0x00FFFFFFU);
  	slp_steps = CLAMP(slp_steps, 1U, 0x00FFFFFFU);
  
@@ -936,42 +1254,370 @@
  
  	ret = lr11xx_status(lr11xx_radio_set_rx_duty_cycle_with_timings_in_rtc_step(
  		ctx, rx_steps, slp_steps, LR11XX_RADIO_RX_DUTY_CYCLE_MODE_RX));
-@@ -963,10 +1129,13 @@
+ 	data->in_standby = false;
++	if (ret < 0) {
++		lr11xx_block_rx(data);
++	}
+ 	return ret;
+ }
+ 
+@@ -700,8 +860,11 @@
+ 			static const uint8_t pkt_status_cmd[2] = { 0x02, 0x04 };
+ 			uint8_t pkt_raw[3] = { 0 };
+ 
+-			lr11xx_hal_read(ctx, pkt_status_cmd, sizeof(pkt_status_cmd),
+-					pkt_raw, sizeof(pkt_raw));
++			if (lr11xx_hal_read(ctx, pkt_status_cmd, sizeof(pkt_status_cmd),
++					    pkt_raw, sizeof(pkt_raw)) != LR11XX_HAL_STATUS_OK) {
++				lr11xx_block_rx(data);
++				return -EIO;
++			}
+ 			*rssi = -(int16_t)(pkt_raw[0] >> 1);
+ 			*snr = (int8_t)(((int8_t)pkt_raw[1] + 2) >> 2);
+ 			data->last_snr_x4 = (int8_t)pkt_raw[1];
+@@ -726,10 +889,16 @@
+ 	 * and the RX buffer base shifts 4 bytes per packet until cleared
+ 	 * (RadioLib does the same clear). */
+ 	if (data->last_irq_raw & LR11XX_SYSTEM_IRQ_HEADER_ERROR) {
+-		lr11xx_system_set_standby(ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
+-		data->in_standby = true;
+-	}
+-	lr11xx_regmem_clear_rxbuffer(ctx);
++		if (lr11xx_stop(dev, LORA_RADIO_OP_RX) < 0 ||
++		    lr11xx_candidate_verify_standby(dev) < 0) {
++			lr11xx_block_rx(data);
++			return -EIO;
++		}
++	}
++	if (lr11xx_regmem_clear_rxbuffer(ctx) != LR11XX_STATUS_OK) {
++		lr11xx_block_rx(data);
++		return -EIO;
++	}
+ 
+ 	/* After RX_DONE or CRC_ERROR the loop has fallen back to STDBY_RC */
+ 	if (irq & (LR11XX_SYSTEM_IRQ_RX_DONE | LR11XX_SYSTEM_IRQ_CRC_ERROR)) {
+@@ -853,15 +1022,19 @@
+ static bool lr11xx_dc_rx_in_flight(const struct device *dev)
+ {
+ 	struct lr11xx_data *data = dev->data;
+-	lr11xx_system_irq_mask_t irq = 0;
++	uint32_t irq;
++	bool standby;
+ 
+ 	if (data->common.op != LORA_RADIO_OP_RX_DUTY_CYCLE) {
+ 		return false;
+ 	}
+-	if (lr11xx_system_get_irq_status(&data->hal_ctx, &irq) != LR11XX_STATUS_OK) {
+-		return false;
+-	}
+-	if (irq & LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID) {
++	if (lr11xx_read_irq(data, &irq, &standby) < 0) {
++		zp_hw_lr1110_irq_lost(-EIO);
++		lr11xx_block_rx(data);
++		lora_radio_op_abort(dev, -EIO);
++		return true;
++	}
++	if (irq & (lr11xx_rx_terminal | LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID)) {
+ 		return true;
+ 	}
+ 	if (irq & LR11XX_SYSTEM_IRQ_PREAMBLE_DETECTED) {
+@@ -877,35 +1050,66 @@
+ 	return false;
+ }
+ 
+-/* Bracket for reading RSSI in a reception. Any NSS edge in the duty-cycle
+- * sleep phase silently ends the cycle (UM §7.2.6) and BUSY cannot tell sleep
+- * from Rx on this family, so a duty cycle is stood down into continuous Rx
+- * for the reading, after the front-end settle; lr11xx_rssi_end() re-arms it.
+- * False when there is nothing to read. Lock held. LLD 04 §13. */
++/* Stop the sampled receiver and inspect all terminal bits before rearming
++ * or lending the chip to a temporary RX operation. */
++static int lr11xx_rssi_fence(const struct device *dev, uint32_t *irq)
++{
++	struct lr11xx_data *data = dev->data;
++	bool standby;
++
++	if (lr11xx_stop(dev, LORA_RADIO_OP_RX_DUTY_CYCLE) < 0 ||
++	    lr11xx_read_irq(data, irq, &standby) < 0 || !standby) {
++		zp_hw_lr1110_irq_lost(-EIO);
++		lr11xx_block_rx(data);
++		lora_radio_op_abort(dev, -EIO);
++		return -EIO;
++	}
++	if (*irq & lr11xx_rx_terminal) {
++		lora_radio_irq(dev);
++		return -EAGAIN;
++	}
++	return 0;
++}
++
++/* A duty cycle is stood down for the sample. This temporary receiver
++ * likewise stops on RX_DONE, so it cannot overwrite packet evidence. */
+ static bool lr11xx_rssi_begin(const struct device *dev)
+ {
+ 	struct lr11xx_data *data = dev->data;
+-
++	uint32_t irq;
++
++	if (data->zc.candidate_locked) {
++		return false;
++	}
+ 	if (data->common.op == LORA_RADIO_OP_RX) {
+ 		return true;
+ 	}
++	if (data->common.op != LORA_RADIO_OP_RX_DUTY_CYCLE || lr11xx_rssi_fence(dev, &irq) < 0) {
++		return false;
++	}
++	if (lr11xx_rx_irq_arm(dev) < 0 || lr11xx_start_single_rx(data, 0) < 0) {
++		lora_radio_op_abort(dev, -EIO);
++		return false;
++	}
++	return true;
++}
++
++static int lr11xx_rssi_end(const struct device *dev)
++{
++	struct lr11xx_data *data = dev->data;
++	uint32_t irq;
++
+ 	if (data->common.op != LORA_RADIO_OP_RX_DUTY_CYCLE) {
+-		return false;
+-	}
+-
+-	lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
+-	lr11xx_radio_set_rx_with_timeout_in_rtc_step(&data->hal_ctx, 0xFFFFFF);
+-	data->in_standby = false;
+-	return true;
+-}
+-
+-static void lr11xx_rssi_end(const struct device *dev)
+-{
+-	struct lr11xx_data *data = dev->data;
+-
+-	if (data->common.op == LORA_RADIO_OP_RX_DUTY_CYCLE) {
+-		lora_radio_rx_restart(dev);
+-	}
++		return 0;
++	}
++	int ret = lr11xx_rssi_fence(dev, &irq);
++
++	if (ret < 0) {
++		return ret;
++	}
++	lora_radio_rx_restart(dev);
++	return irq & (LR11XX_SYSTEM_IRQ_PREAMBLE_DETECTED |
++		      LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID) ? -EAGAIN : 0;
+ }
+ 
+ int16_t lr11xx_get_rssi_inst(const struct device *dev)
+@@ -931,7 +1135,9 @@
+ 		out = (int16_t)rssi;
+ 	}
+ 
+-	lr11xx_rssi_end(dev);
++	if (lr11xx_rssi_end(dev) < 0) {
++		out = -128;
++	}
+ 	k_mutex_unlock(&data->common.lock);
+ 
+ 	return out;
+@@ -961,15 +1167,8 @@
+ 		return 0;
+ 	}
  	if (dc) {
- 		/* Clear the latched reception bits so the check after the loop sees
- 		 * only what arrived inside the window (the cycle is already down). */
+-		/* Clear the latched reception bits so the check after the loop sees
+-		 * only what arrived inside the window (the cycle is already down). */
 -		lr11xx_system_clear_irq_status(&data->hal_ctx,
 -					       LR11XX_SYSTEM_IRQ_PREAMBLE_DETECTED |
 -					       LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID |
 -					       LR11XX_SYSTEM_IRQ_CMD_ERROR);
-+		if (lr11xx_clear_irq(data, LR11XX_SYSTEM_IRQ_PREAMBLE_DETECTED |
-+				     LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID |
-+				     LR11XX_SYSTEM_IRQ_CMD_ERROR) < 0) {
-+			lora_radio_op_abort(dev, -EIO);
-+			k_mutex_unlock(&data->common.lock);
-+			return -EIO;
-+		}
  		lr11xx_rssi_settle(data);
  	}
+-
+ 	for (int i = 0; i < n; i++) {
+ 		int8_t rssi;
  
-@@ -1067,7 +1236,11 @@
- 		}
- 		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, enable);
- 		/* Clear spurious CMD_ERROR from SetRxBoosted (FW artifact) */
--		lr11xx_system_clear_irq_status(&data->hal_ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
-+		if (lr11xx_clear_irq(data, LR11XX_SYSTEM_IRQ_ALL_MASK) < 0) {
-+			lora_radio_op_abort(dev, -EIO);
-+			k_mutex_unlock(&data->common.lock);
-+			return;
-+		}
- 		data->rx_boost_applied = enable;
- 		if (dc) {
- 			lora_radio_rx_restart(dev);
-@@ -1218,11 +1391,8 @@
- 		return -EIO;
+@@ -983,20 +1182,10 @@
+ 		got++;
  	}
  
+-	/* A reception inside the window contaminates the samples: report -EAGAIN.
+-	 * Only this bracket can see it; the re-arm clears the latch before the
+-	 * caller's own isReceiving() re-check runs. */
+-	if (dc) {
+-		lr11xx_system_irq_mask_t irq = 0;
+-
+-		if (lr11xx_system_get_irq_status(&data->hal_ctx, &irq) == LR11XX_STATUS_OK &&
+-		    (irq & (LR11XX_SYSTEM_IRQ_PREAMBLE_DETECTED |
+-			    LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID))) {
+-			got = -EAGAIN;
+-		}
+-	}
+-
+-	lr11xx_rssi_end(dev);
++	const int ended = lr11xx_rssi_end(dev);
++	if (ended < 0) {
++		got = ended;
++	}
+ 	k_mutex_unlock(&data->common.lock);
+ 
+ 	return got;
+@@ -1045,37 +1234,39 @@
+ {
+ 	struct lr11xx_data *data = dev->data;
+ 
+-	/* Skip if already in the desired state — SetRxBoosted is a
+-	 * persistent register, redundant calls are wasteful. */
++	k_mutex_lock(&data->common.lock, K_FOREVER);
+ 	if (data->rx_boost_enabled == enable) {
+-		return;
+-	}
+-
++		goto unlock;
++	}
+ 	data->rx_boost_enabled = enable;
+-	LOG_DBG("RX boost %s", enable ? "enabled" : "disabled");
+-
+-	k_mutex_lock(&data->common.lock, K_FOREVER);
+-	if (op_is_rx(data->common.op)) {
+-		/* In a reception the radio is configured: apply now, standing a
+-		 * duty cycle down around the write (any command in its sleep
+-		 * phase would end it). */
+-		bool dc = data->common.op == LORA_RADIO_OP_RX_DUTY_CYCLE;
+-
+-		if (dc) {
+-			lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
+-			data->in_standby = true;
+-		}
+-		lr11xx_radio_cfg_rx_boosted(&data->hal_ctx, enable);
+-		/* Clear spurious CMD_ERROR from SetRxBoosted (FW artifact) */
+-		lr11xx_system_clear_irq_status(&data->hal_ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
+-		data->rx_boost_applied = enable;
+-		if (dc) {
++	data->rx_boost_applied = false;
++	if (data->zc.candidate_locked || !op_is_rx(data->common.op)) {
++		goto unlock;
++	}
++
++	const bool duty_cycle = data->common.op == LORA_RADIO_OP_RX_DUTY_CYCLE;
++	if ((duty_cycle && lr11xx_stop(dev, LORA_RADIO_OP_RX_DUTY_CYCLE) < 0) ||
++	    lr11xx_apply_rx_boost(data) < 0) {
++		lr11xx_block_rx(data);
++		lora_radio_op_abort(dev, -EIO);
++		goto unlock;
++	}
++	if (duty_cycle) {
++		/* Preserve a completion latched during standby entry. Its normal
++		 * executor handles it and rearms. */
++		uint32_t irq;
++		bool standby;
++		if (lr11xx_read_irq(data, &irq, &standby) < 0 || !standby) {
++			zp_hw_lr1110_irq_lost(-EIO);
++			lr11xx_block_rx(data);
++			lora_radio_op_abort(dev, -EIO);
++		} else if (irq & lr11xx_rx_terminal) {
++			lora_radio_irq(dev);
++		} else {
+ 			lora_radio_rx_restart(dev);
+ 		}
+-	} else {
+-		/* Applied at the next RX entry, with the radio configured */
+-		data->rx_boost_applied = false;
+-	}
++	}
++unlock:
+ 	k_mutex_unlock(&data->common.lock);
+ }
+ 
+@@ -1084,39 +1275,35 @@
+  * Warm sleep, then recalibrate (as Arduino's lr11x0ResetAGC()).
+  * calibrate(0x3F) here includes image rejection and reverts it to
+  * 902-928 MHz, so the image cal is re-issued afterwards. */
+-static void lr11xx_recalibrate_locked(struct lr11xx_data *data)
+-{
++static int lr11xx_recalibrate_locked(const struct device *dev)
++{
++	struct lr11xx_data *data = dev->data;
+ 	void *ctx = &data->hal_ctx;
+ 	lr11xx_system_sleep_cfg_t sleep_cfg = {
+ 		.is_warm_start = true,
+ 		.is_rtc_timeout = false,
+ 	};
+ 
+-	lr11xx_system_set_sleep(ctx, sleep_cfg, 0);
++	if (lr11xx_system_set_sleep(ctx, sleep_cfg, 0) != LR11XX_STATUS_OK) {
++		return -EIO;
++	}
+ 	k_sleep(K_USEC(500));
+ 	data->hal_ctx.radio_is_sleeping = true;
+ 
+-	lr11xx_system_set_standby(ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
+-	lr11xx_system_calibrate(ctx, 0x3F);
+-
+-	if (data->common.configured) {
+-		uint16_t freq_mhz = data->modem_cfg.frequency / 1000000;
+-
+-		lr11xx_system_calibrate_image_in_mhz(ctx, freq_mhz - 4,
+-						     freq_mhz + 4);
+-	}
+-
+-	/* Settle before handing the chip back: wait_on_busy() can miss a BUSY that
+-	 * has not risen yet, and a SetRxDutyCycle into a calibrating chip is
+-	 * dropped (deaf until the next reset). */
+-	k_sleep(K_MSEC(10));
+-
+-	if (data->rx_boost_enabled) {
+-		lr11xx_radio_cfg_rx_boosted(ctx, true);
+-		data->rx_boost_applied = true;
+-	}
+-
+-	data->in_standby = true;
++	const uint16_t freq_mhz = data->modem_cfg.frequency / 1000000;
++	uint16_t errors;
++
++	if (lr11xx_stop(dev, LORA_RADIO_OP_CONFIG) < 0 ||
++	    lr11xx_system_clear_errors(ctx) != LR11XX_STATUS_OK ||
++	    lr11xx_system_calibrate(ctx, 0x3F) != LR11XX_STATUS_OK ||
++	    lr11xx_system_calibrate_image_in_mhz(ctx, freq_mhz - 4, freq_mhz + 4) !=
++		LR11XX_STATUS_OK ||
++	    lr11xx_system_get_errors(ctx, &errors) != LR11XX_STATUS_OK || errors != 0U) {
++		return -EIO;
++	}
++
++	data->rx_boost_applied = false;
++	return lr11xx_apply_rx_boost(data);
+ }
+ 
+ /* Redo the frequency-dependent calibrations after temperature drift. Not
+@@ -1151,9 +1338,13 @@
+ 		return;
+ 	}
+ 
+-	lr11xx_recalibrate_locked(data);
+-
+-	lora_radio_op_end(dev, 0);
++	int ret = lr11xx_recalibrate_locked(dev);
++	if (ret < 0) {
++		lr11xx_block_rx(data);
++		lora_radio_op_abort(dev, ret);
++	} else {
++		lora_radio_op_end(dev, 0);
++	}
+ 	k_mutex_unlock(&data->common.lock);
+ }
+ 
+@@ -1215,26 +1406,20 @@
+ 	};
+ 
+ 	if (lr11xx_radio_set_cad_params(ctx, &cad) != LR11XX_STATUS_OK) {
+-		return -EIO;
+-	}
+-
 -	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
++		lr11xx_block_rx(data);
++		return -EIO;
++	}
++
  	lora_radio_zc_rx_reset(dev);
 -	data->in_standby = false;
 -
@@ -980,7 +1626,21 @@
  }
  
  /* ── Chip ops for the operation layer ───────────────────────────────── */
-@@ -1243,8 +1413,132 @@
+ 
+ static int lr11xx_zc_irq_peek(const struct device *dev, uint32_t *irq)
+ {
+-	struct lr11xx_data *data = dev->data;
+-	lr11xx_system_irq_mask_t status = 0;
+-	int ret = lr11xx_status(lr11xx_system_get_irq_status(&data->hal_ctx, &status));
+-
+-	*irq = status;
+-	return ret;
++	bool standby;
++	return lr11xx_read_irq(dev->data, irq, &standby);
+ }
+ 
+ /* CMD_ERROR goes with every partial clear: the LR1110 sets it whenever
+@@ -1243,8 +1428,120 @@
  {
  	struct lr11xx_data *data = dev->data;
  
@@ -1006,6 +1666,9 @@
 +{
 +	struct lr11xx_data *data = dev->data;
 +	const struct gpio_dt_spec *dio = &data->hal_ctx.dio1;
++	if (!data->in_standby) {
++		return -EIO;
++	}
 +	int ret = lr11xx_clear_irq(data, LR11XX_SYSTEM_IRQ_ALL_MASK);
 +	if (ret == 0 && gpio_pin_get_dt(dio) != 0) {
 +		ret = -EIO;
@@ -1016,17 +1679,12 @@
 +static int lr11xx_candidate_read_irq(const struct device *dev, uint32_t *irq, bool *standby)
 +{
 +	struct lr11xx_data *data = dev->data;
-+	uint8_t status[6];
++	int ret = lr11xx_read_irq(data, irq, standby);
 +
-+	/* A NOP status read leaves the reset latch for explicit recovery.
-+	 * CMD_DAT provides payload rather than the IRQ word. */
-+	if (lr11xx_read_status(data, status) < 0 || (status[1] >> 4) != 0U ||
-+	    !lr11xx_status_ok(status)) {
-+		return -EIO;
++	if (ret == 0) {
++		data->in_standby = *standby;
 +	}
-+	data->in_standby = *standby = (status[1] & 0x0e) == 2U;
-+	*irq = sys_get_be32(&status[2]);
-+	return 0;
++	return ret;
 +}
 +
 +static int lr11xx_candidate_verify_standby(const struct device *dev)
@@ -1046,37 +1704,21 @@
 +	struct lr11xx_data *data = dev->data;
 +	uint8_t status[6];
 +	const int disarmed = lr11xx_candidate_disarm(dev);
-+	const int stopped = lr11xx_stop(dev, LORA_RADIO_OP_RX);
++	const int stopped = lr11xx_standby_status(data, status);
 +
 +	/* Read even after a stop error to leave the evidence intact for a retry.
 +	 * An accepted Standby RC is required even with a valid reset cause. */
-+	if (lr11xx_read_status(data, status) < 0 || stopped < 0 || disarmed < 0 ||
-+	    !lr11xx_status_ok(status) || (status[1] & 0x0e) != 2U) {
++	if (stopped < 0 || disarmed < 0) {
 +		return -EIO;
 +	}
 +
-+	const uint8_t reset = status[1] >> 4;
-+
-+	if (reset != 0U) {
-+		data->candidate_reset_pending = true;
-+		data->dio1_routed = false;
-+	}
-+	if (lr11xx_ack_reset(data, reset) < 0) {
++	data->dio1_routed = false;
++	if (lr11xx_ack_reset(data, status[1] >> 4) < 0 ||
++	    lr11xx_hw_init(data, dev->config, false) < 0 ||
++	    lr11xx_stop(dev, LORA_RADIO_OP_CONFIG) < 0) {
 +		return -EIO;
 +	}
-+	if (data->candidate_reset_pending) {
-+		/* The chip lost its board setup. Keep retrying this step if it fails
-+		 * after the reset latch has already been acknowledged. */
-+		if (lr11xx_hw_init(data, dev->config, false) < 0) {
-+			return -EIO;
-+		}
-+		data->candidate_reset_pending = false;
-+	}
-+
-+	const int verified = lr11xx_candidate_verify_standby(dev);
-+	const int fenced = lr11xx_candidate_fence(dev);
-+
-+	return verified < 0 ? verified : fenced;
++	return lr11xx_candidate_fence(dev);
 +}
 +
 +static uint32_t lr11xx_candidate_minimum_us(const struct device *dev)
@@ -1111,23 +1753,33 @@
 +		return ret;
 +	}
 +	data->in_standby = false;
-+	return lr11xx_status(lr11xx_radio_set_cad(&data->hal_ctx));
++	ret = lr11xx_status(lr11xx_radio_set_cad(&data->hal_ctx));
++	if (ret < 0) {
++		/* Keep DIO armed for the executor's stop/evidence sequence. */
++		data->zc.candidate_locked = true;
++		data->common.configured = false;
++	}
++	return ret;
  }
  
  static bool lr11xx_zc_lbt(const struct device *dev)
-@@ -1260,6 +1554,11 @@
+@@ -1260,9 +1557,12 @@
  {
  	struct lr11xx_data *data = dev->data;
  
+-	data->in_standby = false;
+-	return lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(
+-		&data->hal_ctx, lr11xx_cad_rx_timeout_steps(data)));
 +	int ret = lr11xx_rx_irq_arm(dev);
 +
 +	if (ret < 0) {
 +		return ret;
 +	}
- 	data->in_standby = false;
- 	return lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(
- 		&data->hal_ctx, lr11xx_cad_rx_timeout_steps(data)));
-@@ -1326,7 +1625,19 @@
++	return lr11xx_start_single_rx(data, lr11xx_cad_rx_timeout_steps(data));
+ }
+ 
+ static uint32_t lr11xx_zc_cad_timeout_ms(const struct device *dev)
+@@ -1326,7 +1626,19 @@
  	.irq_peek = lr11xx_zc_irq_peek,
  	.irq_clear = lr11xx_zc_irq_clear,
  	.lbt = lr11xx_zc_lbt,
@@ -1148,7 +1800,7 @@
  	.cad_stop = lr11xx_zc_cad_stop,
  	.cad_rx_arm = lr11xx_zc_cad_rx_arm,
  	.cad_base_peak = lr11xx_cad_base_peak,
-@@ -1383,7 +1694,7 @@
+@@ -1383,7 +1695,7 @@
  /* ── Deferred hardware init ─────────────────────────────────────────── */
  
  static int lr11xx_hw_init(struct lr11xx_data *data,
@@ -1157,7 +1809,7 @@
  {
  	void *ctx = &data->hal_ctx;
  
-@@ -1397,15 +1708,14 @@
+@@ -1397,15 +1709,14 @@
  	bool found = false;
  
  	for (int attempt = 0; attempt < 3; attempt++) {
@@ -1175,15 +1827,31 @@
  			found = true;
  			break;
  		}
-@@ -1446,14 +1756,18 @@
+@@ -1436,24 +1747,32 @@
+ 	{
+ 		uint16_t reset_errors = 0;
+ 
+-		lr11xx_system_get_errors(ctx, &reset_errors);
++		if (lr11xx_system_get_errors(ctx, &reset_errors) != LR11XX_STATUS_OK) {
++			return -EIO;
++		}
+ 		if (reset_errors) {
+ 			LOG_INF("Errors latched at reset: 0x%04x (cleared before TCXO setup)",
+ 				reset_errors);
+ 		}
+-		lr11xx_system_clear_errors(ctx);
++		if (lr11xx_system_clear_errors(ctx) != LR11XX_STATUS_OK) {
++			return -EIO;
++		}
+ 	}
  
  	/* TCXO */
  	if (cfg->tcxo_voltage_mv > 0) {
 -		lr11xx_system_set_tcxo_mode(ctx,
-+		if (lr11xx_config_write(data, lr11xx_system_set_tcxo_mode(ctx,
++		if (lr11xx_system_set_tcxo_mode(ctx,
  					    get_tcxo_voltage(cfg->tcxo_voltage_mv),
 -					    lr11xx_tcxo_steps(cfg));
-+					    lr11xx_tcxo_steps(cfg)), reset_chip) < 0) {
++					    lr11xx_tcxo_steps(cfg)) != LR11XX_STATUS_OK) {
 +			return -EIO;
 +		}
  		LOG_DBG("TCXO: %dmV", cfg->tcxo_voltage_mv);
@@ -1191,29 +1859,37 @@
  
  	/* DC-DC */
 -	lr11xx_system_set_reg_mode(ctx, LR11XX_SYSTEM_REG_MODE_DCDC);
-+	if (lr11xx_config_write(data, lr11xx_system_set_reg_mode(ctx, LR11XX_SYSTEM_REG_MODE_DCDC), reset_chip) < 0) {
++	if (lr11xx_system_set_reg_mode(ctx, LR11XX_SYSTEM_REG_MODE_DCDC) != LR11XX_STATUS_OK) {
 +		return -EIO;
 +	}
  
  	/* RF switch */
  	lr11xx_system_rfswitch_cfg_t rfsw = {
-@@ -1466,7 +1780,9 @@
+@@ -1466,7 +1785,9 @@
  		.gnss    = cfg->rfswitch_gnss,
  		.wifi    = 0,
  	};
 -	lr11xx_system_set_dio_as_rf_switch(ctx, &rfsw);
-+	if (lr11xx_config_write(data, lr11xx_system_set_dio_as_rf_switch(ctx, &rfsw), reset_chip) < 0) {
++	if (lr11xx_system_set_dio_as_rf_switch(ctx, &rfsw) != LR11XX_STATUS_OK) {
 +		return -EIO;
 +	}
  	LOG_INF("RF switch: en=0x%02x rx=0x%02x tx=0x%02x txhp=0x%02x",
  		rfsw.enable, rfsw.rx, rfsw.tx, rfsw.tx_hp);
  
-@@ -1481,15 +1797,21 @@
+@@ -1477,40 +1798,43 @@
+ 			"duty-cycle RX relies on the board's IRQ pull-down",
+ 			ver.fw, LR11XX_MIN_FW_DRIVE_DIO);
+ 	}
+-	lr11xx_apply_dio_sleep_drive(data);
++	if (data->drive_dio_in_sleep &&
++	    lr11xx_system_drive_dio_in_sleep_mode(ctx, true) != LR11XX_STATUS_OK) {
++		return -EIO;
++	}
  
  	/* Calibrate all 6 blocks (LF RC, HF RC, PLL, ADC, IMG, PLL TX).
  	 * LR11xx has 6 cal blocks (0x3F), not 7 like SX126x. */
 -	lr11xx_system_calibrate(ctx, 0x3F);
-+	if (lr11xx_config_write(data, lr11xx_system_calibrate(ctx, 0x3F), reset_chip) < 0) {
++	if (lr11xx_system_calibrate(ctx, 0x3F) != LR11XX_STATUS_OK) {
 +		return -EIO;
 +	}
  	LOG_INF("Calibration OK");
@@ -1221,33 +1897,33 @@
  	/* After RX/TX, fall back to STBY_RC (not FS).  Without this the
  	 * chip may linger in FS mode, affecting RX chain re-init. */
 -	lr11xx_radio_set_rx_tx_fallback_mode(ctx, LR11XX_RADIO_FALLBACK_STDBY_RC);
-+	if (lr11xx_config_write(data, lr11xx_radio_set_rx_tx_fallback_mode(ctx, LR11XX_RADIO_FALLBACK_STDBY_RC), reset_chip) < 0) {
++	if (lr11xx_radio_set_rx_tx_fallback_mode(ctx, LR11XX_RADIO_FALLBACK_STDBY_RC) != LR11XX_STATUS_OK) {
 +		return -EIO;
 +	}
  
  	/* LoRa mode */
 -	lr11xx_radio_set_pkt_type(ctx, LR11XX_RADIO_PKT_TYPE_LORA);
-+	if (lr11xx_config_write(data, lr11xx_radio_set_pkt_type(ctx, LR11XX_RADIO_PKT_TYPE_LORA), reset_chip) < 0) {
+-
+-	/* Clear any errors accumulated during init (calibration, TCXO, etc.)
+-	 * and any pending IRQ bits — otherwise CMD_ERROR (bit 22) will fire
+-	 * DIO1 immediately after we enable it. */
++	if (lr11xx_radio_set_pkt_type(ctx, LR11XX_RADIO_PKT_TYPE_LORA) != LR11XX_STATUS_OK) {
 +		return -EIO;
 +	}
- 
- 	/* Clear any errors accumulated during init (calibration, TCXO, etc.)
- 	 * and any pending IRQ bits — otherwise CMD_ERROR (bit 22) will fire
-@@ -1500,17 +1822,23 @@
- 		LOG_WRN("System errors at init: 0x%04x — clearing", sys_errors);
- 	}
- 	lr11xx_system_clear_errors(ctx);
++
+ 	uint16_t sys_errors = 0;
+-	lr11xx_system_get_errors(ctx, &sys_errors);
+-	if (sys_errors) {
+-		LOG_WRN("System errors at init: 0x%04x — clearing", sys_errors);
+-	}
+-	lr11xx_system_clear_errors(ctx);
 -	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
 -
 -	/* Enable DIO1 */
 -	lr11xx_hal_enable_dio1_irq(&data->hal_ctx);
-+	if (lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK) != LR11XX_STATUS_OK) {
++	if (lr11xx_system_get_errors(ctx, &sys_errors) != LR11XX_STATUS_OK || sys_errors != 0U) {
++		LOG_ERR("LR1110 board setup / calibration error: 0x%04x", sys_errors);
 +		return -EIO;
-+	}
-+
-+	/* Recovery keeps DIO masked until RX/CAD installs a fresh operation. */
-+	if (reset_chip) {
-+		lr11xx_hal_enable_dio1_irq(&data->hal_ctx);
 +	}
  
  	/* Set default boost from DTS — actual hardware register write
@@ -1262,23 +1938,45 @@
  	data->rx_boost_applied = false;
  
  	data->hw_initialized = true;
-@@ -1530,8 +1858,13 @@
+@@ -1528,10 +1852,33 @@
  
- 	/* Tight ±2 MHz image calibration for the configured frequency; the modem
- 	 * parameters themselves are written at RX and TX entry */
+ 	memcpy(&data->modem_cfg, config, sizeof(*config));
+ 
+-	/* Tight ±2 MHz image calibration for the configured frequency; the modem
+-	 * parameters themselves are written at RX and TX entry */
 -	return lr11xx_status(lr11xx_system_calibrate_image_in_mhz(&data->hal_ctx,
 -								  freq_mhz - 2, freq_mhz + 2));
-+	int ret = lr11xx_status(lr11xx_system_calibrate_image_in_mhz(&data->hal_ctx,
-+								   freq_mhz - 2, freq_mhz + 2));
-+
-+	if (ret == 0 && data->zc.candidate_locked) {
-+		ret = lr11xx_config_write(data, LR11XX_STATUS_OK, false);
++	/* Restore the entire receive configuration before releasing recovery. */
++	uint16_t errors = 0;
++	if (lr11xx_system_calibrate_image_in_mhz(&data->hal_ctx, freq_mhz - 2,
++						 freq_mhz + 2) != LR11XX_STATUS_OK ||
++	    lr11xx_system_get_errors(&data->hal_ctx, &errors) != LR11XX_STATUS_OK ||
++	    errors != 0U) {
++		lr11xx_block_rx(data);
++		return -EIO;
 +	}
-+	return ret < 0 ? ret : lr11xx_route_dio1(data);
++	int ret = lr11xx_apply_modem_config(data, dev->config, false);
++
++	if (ret == 0) {
++		ret = lr11xx_apply_rx_boost(data);
++	}
++	if (ret == 0) {
++		ret = lr11xx_candidate_disarm(dev);
++	}
++	if (ret == 0) {
++		ret = lr11xx_candidate_verify_standby(dev);
++	}
++	if (ret == 0) {
++		ret = lr11xx_candidate_fence(dev);
++	}
++	if (ret < 0) {
++		lr11xx_block_rx(data);
++	}
++	return ret;
  }
  
  static int lr11xx_lora_config(const struct device *dev,
-@@ -1549,7 +1882,7 @@
+@@ -1549,7 +1896,7 @@
  	/* Deferred hardware init — first config() triggers the heavy work */
  	if (!data->hw_initialized) {
  		k_mutex_lock(&data->common.lock, K_FOREVER);
@@ -1379,7 +2077,7 @@
  
  	ctx->radio_is_sleeping = false;
  	return wait_on_busy(ctx);
-@@ -170,6 +167,39 @@
+@@ -170,6 +167,71 @@
  	gpio_pin_interrupt_configure_dt(&ctx->dio1, GPIO_INT_DISABLE);
  }
  
@@ -1408,7 +2106,8 @@
 +	}
 +	/* SWDR001: completed write requires CMD_OK. CMD_DAT describes a read payload.
 +	 * A latched reset invalidates the previously programmed configuration. */
-+	if (((status[0] >> 1) & 7U) != 2U || (status[1] >> 4) != 0U) {
++	if ((status[0] & 0xfeU) != 4U || (status[1] >> 4) != 0U ||
++	    (status[1] & 1U) == 0U || (status[1] & 0x0e) == 0x0e) {
 +		LOG_ERR("op=0x%04x rejected or unconfirmed: Stat1=0x%02x Stat2=0x%02x",
 +			opcode, status[0], status[1]);
 +		return LR11XX_HAL_STATUS_ERROR;
@@ -1416,10 +2115,41 @@
 +	return LR11XX_HAL_STATUS_OK;
 +}
 +
++/* Writes that establish the RX/CAD configuration or start an operation.
++ * SetRxDutyCycle is deliberately excluded: another NSS edge can end it. */
++static bool lr11xx_needs_write_status(uint16_t opcode)
++{
++	switch (opcode) {
++	case 0x010b: /* ClearRxBuffer */
++	case 0x010e: /* ClearErrors */
++	case 0x010f: /* Calibrate */
++	case 0x0110: /* SetRegMode */
++	case 0x0111: /* CalibImage */
++	case 0x0112: /* SetDioAsRfSwitch */
++	case 0x0113: /* SetDioIrqParams */
++	case 0x0114: /* ClearIrq */
++	case 0x0117: /* SetTcxoMode */
++	case 0x012a: /* DriveDiosInSleepMode */
++	case 0x0209: /* SetRx */
++	case 0x020b: /* SetRfFrequency */
++	case 0x020d: /* SetCadParams */
++	case 0x020e: /* SetPacketType */
++	case 0x020f: /* SetModulationParams */
++	case 0x0210: /* SetPacketParams */
++	case 0x0213: /* SetRxTxFallbackMode */
++	case 0x0218: /* SetCad */
++	case 0x0227: /* SetRxBoosted */
++	case 0x022b: /* SetLoRaSyncWord */
++		return true;
++	default:
++		return false;
++	}
++}
++
  lr11xx_hal_status_t lr11xx_hal_write(const void *context, const uint8_t *command,
  				      const uint16_t command_length,
  				      const uint8_t *data, const uint16_t data_length)
-@@ -178,18 +208,30 @@
+@@ -178,18 +240,30 @@
  	int ret;
  
  	/* Track opcode for BUSY timeout diagnostics */
@@ -1459,7 +2189,7 @@
  		{ .buf = (uint8_t *)data, .len = data_length },
  	};
  	const struct spi_buf_set tx = {
-@@ -197,13 +239,18 @@
+@@ -197,9 +271,10 @@
  		.count = (data_length > 0) ? 2 : 1,
  	};
  
@@ -1473,31 +2203,34 @@
  
  	if (ret < 0) {
  		LOG_ERR("SPI write failed: %d", ret);
- 		return LR11XX_HAL_STATUS_ERROR;
-+	}
-+
-+	if (opcode == 0x0218) {
-+		zp_hw_mark_command_done(NULL);
- 	}
- 
- 	/* SetSleep opcode 0x011B — chip won't drive BUSY; track state and wait for entry */
-@@ -213,7 +260,14 @@
+@@ -213,13 +288,19 @@
  		return LR11XX_HAL_STATUS_OK;
  	}
  
 -	return wait_on_busy(ctx);
+-}
+-
+-/* Command status field of the stat1 byte (SWDR001, bits [2:1]).
+- * 0 FAIL, 1 PERR, 2 CMD_OK, 3 CMD_DATA.  The vendor decoder in lr11xx_system.c
+- * shifts without masking; mask here, the field is 2 bits. */
+-#define LR11XX_STAT1_CMD_STATUS(b)  (((b) >> 1) & 0x03)
 +	lr11xx_hal_status_t ready = wait_on_busy(ctx);
 +
-+	/* Check SetDioIrqParams and ClearIrq after BUSY. Do not follow SetRxDutyCycle
-+	 * with a status read: the additional NSS edge can stop the cycle. */
-+	if (ready == LR11XX_HAL_STATUS_OK && (opcode == 0x0113 || opcode == 0x0114)) {
-+		return lr11xx_check_write(ctx, opcode);
++	if (ready == LR11XX_HAL_STATUS_OK && lr11xx_needs_write_status(opcode)) {
++		ready = lr11xx_check_write(ctx, opcode);
++	}
++	if (opcode == 0x0218 && ready == LR11XX_HAL_STATUS_OK) {
++		zp_hw_mark_command_done(NULL);
 +	}
 +	return ready;
- }
++}
++
++/* CMD_DAT is the only valid payload response. Reject reserved Stat1 bits. */
++#define LR11XX_STAT1_CMD_STATUS(b)  ((b) >> 1)
+ #define LR11XX_CMD_STATUS_DATA      0x03
  
- /* Command status field of the stat1 byte (SWDR001, bits [2:1]).
-@@ -233,10 +287,8 @@
+ /* Attempts at the command-then-response read before giving up. */
+@@ -233,10 +314,8 @@
  	int ret;
  
  	/* Track opcode for BUSY timeout diagnostics */
@@ -1510,7 +2243,7 @@
  
  	/* Crypto engine restore (opcode 0x050B) requires delay before issuing command */
  	if (command_length >= 2 && command[0] == 0x05 && command[1] == 0x0B) {
-@@ -244,7 +296,7 @@
+@@ -244,7 +323,7 @@
  	}
  
  	if (check_device_ready(ctx) != LR11XX_HAL_STATUS_OK) {
@@ -1519,7 +2252,7 @@
  		return LR11XX_HAL_STATUS_ERROR;
  	}
  
-@@ -252,9 +304,7 @@
+@@ -252,9 +331,7 @@
  	const struct spi_buf tx_buf = { .buf = (uint8_t *)command, .len = command_length };
  	const struct spi_buf_set tx = { .buffers = &tx_buf, .count = 1 };
  
@@ -1530,7 +2263,7 @@
  
  	if (ret < 0) {
  		LOG_ERR("SPI write (cmd) failed: %d", ret);
-@@ -297,9 +347,7 @@
+@@ -297,9 +374,7 @@
  				return LR11XX_HAL_STATUS_ERROR;
  			}
  
@@ -1541,7 +2274,7 @@
  
  			if (ret < 0) {
  				LOG_ERR("SPI write (cmd retry) failed: %d", ret);
-@@ -317,9 +365,7 @@
+@@ -317,9 +392,7 @@
  		};
  		const struct spi_buf_set rx = { .buffers = rx_bufs, .count = 2 };
  
@@ -1552,7 +2285,7 @@
  
  		if (ret < 0) {
  			LOG_ERR("SPI read failed: %d", ret);
-@@ -335,8 +381,13 @@
+@@ -335,8 +408,14 @@
  	 * that is exactly the previous behaviour, so no existing caller regresses on
  	 * a read whose status is legitimately something else. */
  	LOG_WRN("read op=0x%04x: stat1=0x%02x (cmd_status=%u, want CMD_DATA) after %d attempts",
@@ -1561,14 +2294,15 @@
 +		opcode, stat1, LR11XX_STAT1_CMD_STATUS(stat1), LR11XX_READ_ATTEMPTS);
 +
 +	/* RX wire evidence requires a valid response status. */
-+	if (opcode == 0x0230 || opcode == 0x010a || opcode == 0x0203) {
++	if (opcode == 0x0101 || opcode == 0x010d || opcode == 0x0230 ||
++	    opcode == 0x010a || opcode == 0x0203 || opcode == 0x0204) {
 +		zp_hw_io_error(-EIO, false);
 +		return LR11XX_HAL_STATUS_ERROR;
 +	}
  	return LR11XX_HAL_STATUS_OK;
  }
  
-@@ -353,9 +404,13 @@
+@@ -353,9 +432,13 @@
  	const struct spi_buf rx_buf = { .buf = data, .len = data_length };
  	const struct spi_buf_set rx = { .buffers = &rx_buf, .count = 1 };
  
@@ -1585,7 +2319,25 @@
  
  	if (ret < 0) {
  		LOG_ERR("SPI direct read failed: %d", ret);
-@@ -399,9 +454,7 @@
+@@ -371,10 +454,15 @@
+ 
+ 	LOG_INF("LR11xx reset");
+ 
+-	gpio_pin_set_dt(&ctx->reset, 1);
++	const int asserted = gpio_pin_set_dt(&ctx->reset, 1);
+ 	k_msleep(10);   /* ≥100µs reset pulse required (datasheet §5.1); 10ms for margin */
+ 
+-	gpio_pin_set_dt(&ctx->reset, 0);
++	const int released = gpio_pin_set_dt(&ctx->reset, 0);
++
++	if (asserted < 0 || released < 0) {
++		zp_hw_io_error(asserted < 0 ? asserted : released, false);
++		return LR11XX_HAL_STATUS_ERROR;
++	}
+ 	k_msleep(300);  /* Firmware boot ≤273ms (datasheet); 300ms for margin */
+ 
+ 	LOG_INF("LR11xx reset complete, BUSY=%d", gpio_pin_get_dt(&ctx->busy));
+@@ -399,9 +487,7 @@
  	const struct spi_buf_set tx = { .buffers = &tx_buf, .count = 1 };
  	int ret;
  
@@ -1598,7 +2350,33 @@
  		LOG_ERR("SPI abort failed: %d", ret);
 --- a/helpers/ui/display.c
 +++ b/helpers/ui/display.c
-@@ -965,12 +965,24 @@
+@@ -150,7 +150,9 @@
+ /* EPD frame change detection (Arduino-style):
+  * hash draw calls across a frame and skip hardware flush if unchanged. */
+ static uint32_t epd_frame_hash;
+-static uint32_t epd_last_frame_hash = UINT_MAX;
++static uint32_t epd_last_frame_hash;
++static bool epd_frame_cache_valid;
++static bool epd_full_refresh_required;
+ 
+ /* Periodic full refresh: count partial refreshes and force a full refresh
+  * every CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL frames to clear
+@@ -955,23 +957,40 @@
+ 		return;
+ 	}
+ 
+-	if (is_epd && epd_frame_hash == epd_last_frame_hash) {
++	if (is_epd && epd_frame_cache_valid && epd_frame_hash == epd_last_frame_hash) {
+ 		return;
+ 	}
+ 
+ 	const int full_interval = CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL;
+ 
+-	if (is_epd && full_interval > 0 && ++epd_partial_count >= (uint32_t)full_interval) {
++	if (is_epd && (epd_full_refresh_required ||
++		       (full_interval > 0 && ++epd_partial_count >= (uint32_t)full_interval))) {
++		epd_frame_cache_valid = false;
++		epd_full_refresh_required = true;
  		/* Periodic full refresh to clear ghosting: full-refresh the panel to white,
  		 * then redraw the current frame as a partial. Going through white is
  		 * required. */
@@ -1626,9 +2404,12 @@
 +			return;
 +		}
  		epd_partial_count = 0;
++		epd_full_refresh_required = false;
++		epd_frame_cache_valid = true;
  		epd_last_frame_hash = epd_frame_hash;
  		if (!disp_on) {
-@@ -979,8 +991,12 @@
+ 			epd_sleep();
+@@ -979,10 +998,16 @@
  		return;
  	}
  
@@ -1636,9 +2417,22 @@
 +	int err = cfb_framebuffer_finalize(disp_dev);
  	color_flush_ops();
 +	if (is_epd && err) {
++		epd_frame_cache_valid = false;
 +		LOG_WRN("E-paper refresh failed: %d", err);
 +		return;
 +	}
  
  	if (is_epd) {
++		epd_frame_cache_valid = true;
  		epd_last_frame_hash = epd_frame_hash;
+ 		/* Drawn while off (e.g. a clock tick): back to sleep. */
+ 		if (!disp_on) {
+@@ -1025,7 +1050,7 @@
+ 	 * entering steady-state partial updates for page rendering. */
+ 	display_blanking_on(disp_dev);
+ 	display_blanking_off(disp_dev);
+-	epd_last_frame_hash = UINT_MAX;
++	epd_frame_cache_valid = false;
+ 	epd_partial_count = 0;
+ 
+ 	/* After splash handoff, keep frontlight off; next user interaction

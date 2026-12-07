@@ -245,3 +245,8 @@ void zp_hw_lr1110_reset_seen(uint8_t reset)
     /* A positive CONFIG recovery cause carries the raw LR1110 ResetStatus. */
     zp_diag_note(ZP_DIAG_RECOVERY, ZP_DIAG_CONFIG, 0, zp_zephyr_now_us(), reset);
 }
+
+void zp_hw_lr1110_irq_lost(int cause)
+{
+    zp_diag_note(ZP_DIAG_IRQ_DROPPED, ZP_DIAG_RX, 0, zp_zephyr_now_us(), cause);
+}
