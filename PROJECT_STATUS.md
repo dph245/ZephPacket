@@ -2,6 +2,22 @@
 
 Stand 7. Dezember 2026. **Die native SPI-/DIO-Anbindung ist unabhängig offline geprüft.** `main` und der annotierte Tag `phase2-hardware-binding-reviewed` verweisen auf `4d387af4db08ecd2b91ce84d289bb95820861f70`.
 
+## Phase 2 – Zweiter Heltec als Referenzsender
+
+Der Empfangskandidat mit SX1262-CAD-Fix läuft auf `/dev/ttyUSB0`, physischer USB-Pfad `pci-0000:00:14.0-usb-0:8:1.0-port0`. Installiert ist die Fix-App zu `ff72c2f061973855e9247ac02546e32cc8ab6571` mit SHA-256 `459377238f45f30e70b53726eb1a625734d1d1514ef69157164fb0e09ff1727a`. Die LoRa-TX-Sperre bleibt aktiv. Ausgangsprofil ist 869,618 MHz, 62,5 kHz, SF8, CR 4/8 bei `probe.interval=15`.
+
+Der zweite Heltec ist `/dev/ttyUSB1`, physischer USB-Pfad `pci-0000:00:14.0-usb-0:4:1.0-port0`. Die abweichende ROM-Kennung wurde vor der autorisierten Löschung erneut geprüft. Installiert ist das nur auf UART-Befehl sendende Laborimage mit SHA-256 `a2a2aeb7c67c5d041617e8ce7ac795aac781731abb38512157661c5cc1bfa963`. MCUboot ist in beiden Geräten `a17c9d2abf131552b5be8fdf8dc49521b4ca275face3dc777297c8c98e8122a7`. Beide USB-Brücken melden dieselbe Seriennummer. Für schreibende Zugriffe sind physischer Pfad und ROM-Kennung maßgeblich.
+
+Die tatsächliche P1-Ursache ist der vom ersten SX1262 beobachtete Command-Status 1. Der frühere Treiber verwarf bei `GetIrqStatus` die Rohantwort `a2 a2 00 80` mit `CAD_DONE`. Die Recovery blieb bei `GetStatus=0x22` wegen desselben Statuswerts gesperrt, obwohl der Chip `STBY_RC` meldete. Der Fix akzeptiert 1 in beiden Prüfungen ausschließlich in `STBY_RC`. [Rohbefund und Fix](docs/phase2-zephyr/SX1262_P1_DIAGNOSIS.md#gezielte-korrektur-der-beiden-statusprüfungen)
+
+Der kontrollierte Antennenlauf in Deutschland bei 869,525 MHz hat die gezählte Empfangsabnahme dieser Testfolge bestanden. Empfangen wurden 5/5 synthetische MeshCore-RAW-Pakete bytegleich über BLE und 5/5 AX.25-UI-Frames über UART, jeweils genau einmal. Die ausgesendete AX.25-FCS-Negativkontrolle blieb ohne Zustellung. Vier CAD_CLEAR mit Standby, null RX-Fehler und null LoRa-TX des Empfängers wurden beobachtet. Das ursprüngliche Empfangsprofil 869,618 MHz, `probe.interval=15` und der gesicherte CAD-Offset −1 wurden wiederhergestellt. Der Prüfsender bestätigte `LOCK`.
+
+Als Nächstes eine größere gezielte Folge um CAD_BUSY und den Vergleich mit einem unveränderten AXLoRaTNC separat planen. Die Testquellen, Abbilder und gefilterten Messprotokolle sind in der [lokalen Übergabe](/home/oliver/.codex/visualizations/2026/12/07/01a251fe-bd6e-7523-8f9a-d1a01c0bea02/heltec-referenztest/UEBERGABE.md) gesichert. Der isolierte West-Baum und die privaten Originalprotokolle liegen in `.zp-ref-bench/`. [Prüfverfahren und Grenzen](docs/phase2-zephyr/HELTEC_ACCEPTANCE.md#gezählte-empfangsprobe-mit-zwei-heltec-v3)
+
+## Phase 2 – Heltec-Passivabnahme mit aktivem CAD
+
+Der Fix-Build zu `ff72c2f` empfing im 240-s-Passivlauf mit `probe.interval=15` 20 weitere MeshCore-Flood-Pakete. Im UART-Fenster wurden 13 CAD_CLEAR und zwei CAD_BUSY mit anschließendem Standby erfasst. Nach beiden CAD-Ausgängen sind weitere MeshCore-Pakete belegt. RX-Fehler, TX-Pakete und TX-Airtime blieben null. AX.25 bleibt am Gerät offen. Es gab keine verfügbare Prüfquelle und keinen gültigen AX.25-Empfang im Mitschnitt. [Teilabnahme und Grenzen](docs/phase2-zephyr/HELTEC_ACCEPTANCE.md#passivlauf-mit-dem-cad-statusfix-am-7-dezember-2026)
+
 ## Phase 2 – SX1262-CAD-Korrektur am Heltec
 
 Der unabhängig geprüfte Fix akzeptiert den gemessenen Command-Status 1 an den beiden SX1262-Lesepunkten bei `STBY_RC`. Der Kontrolllauf bestätigte `CAD_CLEAR` und `CAD_BUSY`. Nach CAD_CLEAR stieg der MeshCore-RX-Zähler von 5 auf 8, nach CAD_BUSY von 8 auf 10. Der Heltec läuft mit Fix und `probe.interval=15`. Physischer LoRa-TX bleibt gesperrt. Der Nachweis gilt für das geprüfte Heltec-Profil. [Gerätebefund und Nachweise](docs/phase2-zephyr/SX1262_P1_DIAGNOSIS.md#heltec-geräteprüfung-der-korrektur)

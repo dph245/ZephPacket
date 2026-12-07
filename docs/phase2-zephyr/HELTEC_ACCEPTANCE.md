@@ -2,6 +2,36 @@
 
 Der Review-Kandidat ist für ein Heltec WiFi LoRa 32 V3 mit ESP32-S3 und SX1262 gebaut. Das Profil heißt `heltec-acceptance`. Es empfängt MeshCore und AX.25 auf demselben LoRa-Profil, verwendet den bestehenden MeshCore-Companion über BLE und gibt AX.25-Diagnose auf UART0 aus. LoRa-TX bleibt gesperrt. Duty-Cycle-RX ist deaktiviert. Die Geräteabnahme erfolgt gemeinsam mit dem Product Owner. Der Entwicklungsbranch steht vor einer Übernahme auf `main` zur unabhängigen Review.
 
+## Gezählte Empfangsprobe mit zwei Heltec V3
+
+Am 7. Dezember 2026 blieb der geprüfte Fix zu `ff72c2f` auf dem RX/CAD-only-Empfänger an `ttyUSB0`. Der getrennte, gesicherte zweite Heltec an `ttyUSB1` verwendete das per UART ausgelöste Laborimage `a2a2aeb7c67c5d041617e8ce7ac795aac781731abb38512157661c5cc1bfa963`. Die USB-Geräte sind nur anhand der physischen Anschlusspfade und ihrer unterschiedlichen ROM-Kennungen eindeutig. Beide USB-Brücken melden denselben USB-Serienstring.
+
+Für den Antennentest in Deutschland wurde der Empfänger vorübergehend auf 869,525 MHz bei 62,5 kHz, SF8, CR 4/8 und `probe.interval=15` eingestellt. Der Referenzsender verwendete ein privates Syncword, 32 Präambelsymbole, einen expliziten Header, LoRa-Payload-CRC und −9 dBm konfigurierte Leistung. Er bestätigte den Abschluss jedes einzelnen UART-Auftrags. Zwischen zwei Aufträgen lagen mindestens vier Sekunden Funkpause. [Bundesnetzagentur Vfg. 91/2025, Tabelle 3](https://www.bundesnetzagentur.de/DE/Fachthemen/Telekommunikation/Frequenzen/Allgemeinzuteilungen/_DL/vfg91_2025.pdf?__blob=publicationFile&v=3#page=17)
+
+| Test | Soll | Beobachtung |
+| --- | ---: | --- |
+| MeshCore-RAW, `M01`–`M05` | 5 | 5 per BLE bytegleich, jeder Vektor genau einmal. Der Direct-RX-Zähler stieg um 5. |
+| AX.25-UI, `A01`–`A05` | 5 | 5 über UART mit `phy_crc=ok fcs=ok`, PID `f0` und bytegleicher Nutzlast. `A02` und `A04` enthielten `TRACE-15`. Keine Duplikate. |
+| AX.25, `B01` mit ungültiger FCS | 0 Zustellungen | Der externe Sender bestätigte TX-Ende. UART und MeshCore-BLE meldeten keine Zustellung dieses Vektors. Ein separater PHY-Nachweis für `B01` lag nicht vor. |
+| CAD und RX des Empfängers | RX bleibt verfügbar | Vier `CAD_CLEAR` mit Standby für Token 75–78. Null RX-Fehler, TX-Pakete und TX-Airtime. |
+
+Der Empfänger bestätigte nach dem Lauf wieder 869,618 MHz, `probe.interval=15` und CAD-Offset −1. Die Frequenzumstellung setzte die Laufzeitstatistik von CAD zurück. Der Referenzsender bestätigte die UART-Sperre `LOCK`. Eine passive Nachmessung am wiederhergestellten Empfänger zeigte weitere MeshCore-Pakete bei null TX. Dieser Lauf belegt den Empfang der angegebenen Vektoren mit aktiver Probe. Gezielte Paketankünfte bei CAD_BUSY und der Vergleich gegen einen unveränderten AXLoRaTNC-Peer bleiben eigenständige Prüfungen.
+
+## Passivlauf mit dem CAD-Statusfix am 7. Dezember 2026
+
+Geprüft wurde der bereits installierte Fix-Build zu `ff72c2f061973855e9247ac02546e32cc8ab6571` auf dem Heltec V3 BLE bei 869,618 MHz, 62,5 kHz, SF8 und CR 4/8. Die periodische CAD-Probe war auf 15 s eingestellt. BLE-Statistik und CAD-Status wurden lokal gelesen. Der USB-UART wurde lesend und ohne Resetanforderung geöffnet. Die Uptime stieg während des Laufs fortlaufend.
+
+| Prüfung | Beobachtung |
+| --- | --- |
+| MeshCore-Empfang | Im BLE-Fenster von Uptime 400 bis 640 s stieg der Flood-Empfangszähler von 25 auf 45. Der RX-Fehlerzähler und die Companion-Fehlerflags blieben null. |
+| Empfang nach CAD_BUSY | Token 26 endete bei 424,3756 s mit Standby. Von Uptime 437 bis 449 s stieg der MeshCore-RX-Zähler von 26 auf 28. |
+| Empfang nach CAD_CLEAR | Token 27 endete bei 439,3799 s mit Standby. Von Uptime 449 bis 461 s stieg der MeshCore-RX-Zähler von 28 auf 29. |
+| CAD und Recovery | Im etwas später begonnenen UART-Fenster endeten 13 CAD_CLEAR- und zwei CAD_BUSY-Proben mit Standby. Es gab keine CAD-, RX- oder Recovery-Sperrmeldungen und keinen gemeldeten Radio-Ringverlust. |
+| AX.25 | Im UART erschien kein Frame mit gültiger PHY-CRC und AX.25-FCS. Es stand keine AX.25-Prüfquelle zur Verfügung. Am Host bestanden der dokumentierte UI-Frame und eine Variante mit Via. Beide wurden bei falscher PHY-CRC oder manipulierter FCS verworfen. |
+| TX | MeshCore-TX und TX-Airtime blieben null. Der geprüfte RX/CAD-only-Build blieb installiert. |
+
+Damit ist wiederholter MeshCore-Empfang nach beiden CAD-Ausgängen am Heltec belegt. Für eine Zustellquote, den Bytevergleich und die Prüfung auf Einmalzustellung fehlt ein bekannter gesendeter Referenzsatz. Die AX.25-Geräteabnahme bleibt offen. Der Lauf enthielt keine Referenzaussendung. [Prüfsummen des installierten Fixes](heltec-sx1262-cad-fix.sha256)
+
 ## Vorbereitung und USB
 
 1. Boardrevision, HF-Variante und vorherige Firmware notieren. Vor einem Flash die bisherige Firmware sowie Identität, Kontakte und Einstellungen über den vorhandenen Wartungsweg sichern. Bei abweichendem oder unbekanntem Flash-Layout zuerst die Sicherungs- und Rückkehrmöglichkeit klären. Der Kandidat erwartet das ZInkCore-MCUboot-Layout für dieses Board. Ein noch ausstehendes Update in Slot 1 vorab klären.

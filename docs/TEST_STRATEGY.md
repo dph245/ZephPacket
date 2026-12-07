@@ -588,3 +588,25 @@ integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"
 
 
 Der korrigierte Build wurde nach unabhängigem Review nur in Slot 0 des Heltec geschrieben und durch Esptool verifiziert. Im Geräteversuch nahmen die MeshCore-RX-Zähler sowohl nach CAD_CLEAR als auch nach CAD_BUSY weiter zu. Beide Proben endeten mit bestätigtem Standby. TX-Zähler und TX-Airtime blieben null. Der Gerätelauf belegt den fixierten PHY-Fall und ersetzt keine breitere Board- oder HF-Qualifikation. [Gerätenachweis](phase2-zephyr/SX1262_P1_DIAGNOSIS.md#heltec-geräteprüfung-der-korrektur)
+
+
+## Heltec-Passivabnahme mit aktiver CAD-Probe
+
+Am bereits installierten Build `ff72c2f` liefen UART und BLE parallel. Der BLE-Client las `get radio`, `get probe.interval`, `get cad.stats` und Companion `GET_STATS` für Core, Radio und Pakete. An UART0 wurden die bestehenden Radio- und AX.25-Ausgaben mitgeschnitten. Die Uptime und Token der CAD-Abschlüsse wurden mit zwei nachfolgenden BLE-Zählerständen abgeglichen. Der passive MeshCore-Empfang nach CAD_CLEAR und CAD_BUSY ist damit bestätigt. Ein kontrollierter Referenzsatz für die Zustellquote und eine AX.25-Prüfquelle fehlten. [Evidenz und Grenzen](phase2-zephyr/HELTEC_ACCEPTANCE.md#passivlauf-mit-dem-cad-statusfix-am-7-dezember-2026)
+
+```bash
+cmake -S . -B "$release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build "$release"
+ctest --test-dir "$release" --output-on-failure
+python3 integration/zephyr/tools/ax25_ui_payload.py
+python3 integration/zephyr/tools/ax25_ui_payload.py --via TRACE-15
+```
+
+CTest bestand 7/7. Eine separate C-Gegenprobe band `rx_dispatch.c`, `classify.c` und `ax25.c` mit `-fsanitize=address,undefined -fno-pie -no-pie` ein. Die beiden generierten AX.25-UI-Frames wurden dem AX.25-Pfad zugeordnet. Typ, PID und `HELLO ZEPHPACKET` blieben erhalten. Falsche PHY-CRC und eine invertierte FCS-Bitposition wurden abgewiesen. LeakSanitizer war deaktiviert. Dieser Nachweis bleibt Host-Evidenz.
+
+
+## Gezählte Heltec-Empfangsprobe mit externer Referenz
+
+Die praktische RX/CAD-Prüfung verwendete den Fix `ff72c2f` als Empfänger und einen separat gebauten Heltec-Referenzsender. Esptool 5.6.0 bestätigte Bootloader und signierte Referenz-App. Der Host löste die elf nummerierten, im Laborimage eingebauten Frames einzeln aus. Der Abgleich verwendete die erwarteten MeshCore-Rohbytes aus BLE `PUSH_CODE_LOG_RX_DATA` und die AX.25-UI-Nutzlast, Adressen, Via-Angabe und CRC-/FCS-Marker aus UART. Der Direct-RX-Zähler und die CAD-/TX-Zustände wurden separat über den gepinnten Companion erfasst. [Ergebnis](phase2-zephyr/HELTEC_ACCEPTANCE.md#gezählte-empfangsprobe-mit-zwei-heltec-v3)
+
+Die privaten Originale, die Quellen des isolierten Laborprogramms und die Firmware-Prüfsummen wurden für die Übergabe gesichert. Die Testfolge enthielt fünf MeshCore-RAW-, fünf gültige AX.25-UI-Frames und eine ausgesendete negative FCS-Variante. Sie belegt die Zustellung der zehn erwarteten Vektoren unter der beobachteten CAD-Last. Die negative Beobachtung weist keine separate PHY-Annahme von B01 nach.

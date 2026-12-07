@@ -107,3 +107,6 @@ Die Heltec-P1-Diagnose ergänzt die bestehenden Treiberpatches im gepinnten Zeph
 
 
 Die [ergänzten SX1262-Statusfälle](../integration/zephyr/tests/pinned/sx1262_p1.c) sind eigener MIT-Testcode. `a2 a2 00 80` und `0x22` stammen aus dem dokumentierten Heltec-Gerätelauf. Die Varianten für CAD_BUSY, falschen Chipmodus, unpassende IRQ-Bits und weitere Statuscodes sind synthetisch. Die Feldauswertung folgt Semtech SX1261/2 Rev. 2.2, Tabellen 13-29, 13-30 und 13-76. [Messwerte](phase2-zephyr/SX1262_P1_DIAGNOSIS.md#kontrollierter-gerätelauf-am-7-dezember-2026)
+
+
+Der temporäre Heltec-Referenzsender für die gezählte RX-Probe verwendet die gepinnten Zephyr-Treiber und das bestehende ZInkCore-Partitionslayout mit erhaltenen Quellvermerken. Die feste Testfolge besteht aus eigenen synthetischen MeshCore-RAW-Payloads und AX.25-UI-Vektoren aus dem vorhandenen MIT-Generator. Die veröffentlichten Messprotokolle enthalten die kontrollierten Testvektoren und aggregierte Zähler. Die ungekürzten Empfangsprotokolle bleiben lokal und privat.
