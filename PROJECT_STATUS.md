@@ -1,13 +1,44 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Baseline 0A sowie Arbeitspakete 1A und 1B sind freigegeben. Phase 2 ist in Arbeit.** Der hardwareunabhängige Radio Manager ist umgesetzt und im Fake-Radio geprüft. Die Heltec-Transportmessungen bestätigen BLE und Wi-Fi als getrennte Primärprofile. [Roadmap](ROADMAP.md)
+Stand 7. Dezember 2026. **Baseline 0A sowie Arbeitspakete 1A und 1B sind freigegeben. Phase 2 ist in Arbeit.** Die vier Review-Befunde zum hardwareunabhängigen Radio Manager sind umgesetzt und im Fake-Radio geprüft. Der Stand liegt zur erneuten unabhängigen Review vor. [Roadmap](ROADMAP.md)
 
 ## Wiedereinstieg
 
-1. **Phase 2 fortsetzen:** Im nächsten Integrationsschritt einen isolierten Zephyr-Adapter gegen Baseline 0A entwerfen. Zuerst Besitz und TX/CAD-Ereignisse für SX1262 und LR1110 festlegen, `cad.ceiling` abklären und die vorhandenen TX-Aufrufer sowie Funk-Konfigurationspfade auf den Manager führen. Am RX-Eingang positive PHY-Integrität und eindeutige 1B-Klasse für Dual Mode nachweisen. Beim MeshCore-only-Profil den bisherigen Decoder-, Logging- und Statistikpfad als Vergleich einbeziehen.
+1. **Phase 2 fortsetzen:** Den Hoststand erneut unabhängig reviewen. Im anschließenden Integrationsschritt den isolierten Zephyr-Adapter gegen Baseline 0A entwerfen. Für SX1262 und LR1110 Startlatenz, synchronisierte IRQ-Erfassung sowie Besitz und TX/CAD-Ereignisse nachweisen, `cad.ceiling` abklären und vorhandene TX-Aufrufer sowie Funk-Konfigurationspfade auf den Manager führen. Am RX-Eingang positive PHY-Integrität und eindeutige 1B-Klasse für Dual Mode nachweisen. Beim MeshCore-only-Profil den bisherigen Decoder-, Logging- und Statistikpfad als Vergleich einbeziehen.
 2. In Phase 3 die getrennten Heltec-Baselines als Vergleich für die primären Dual-Companion-Profile verwenden und die MeshCore-Clientverträge, gleichzeitige AX.25-Nutzung und Laufzeitreserven prüfen. [Roadmap](ROADMAP.md) · [Buildmatrix](docs/RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
 
-## Phase 2 – Hardwareunabhängiger Radio Manager
+## Phase 2 – Review-Nacharbeit
+
+Ausgangspunkt der unabhängigen Review war `b92f538ca8e70b361afee1e6ec8f69c56ebcb24f`. Die vorigen Hosttestergebnisse wurden unabhängig reproduziert. Die folgende Nacharbeit liegt zur erneuten Review vor. [Treibervertrag](include/zephpacket/radio.h) · [Testfälle](tests/radio/test_radio.c)
+
+| Befund | Änderung und Prüfung |
+| --- | --- |
+| P1 Physische TX-Deadline | `begin_tx` erhält Dispatch und exklusive absolute Startfrist. Obergrenzen für den Start einschließlich Treiber-/Chip-Latenz und eine erneute Prüfung am Auslöser verhindern physische Starts ab der Frist. Tests trennen Aufruf und RF-Start und prüfen eine Mikrosekunde davor, genau auf der Frist und eine Mikrosekunde danach. |
+| P2 Verzögerte Verarbeitung | `take_tx_event` liefert die synchronisierte Erfassung unabhängig von der Executor-Benachrichtigung. Ein rechtzeitig erfasstes TX_DONE gewinnt auch bei verspäteter Timerverarbeitung und liefert das ursprüngliche physische TX-Ende für T1. Zu spät erfasste und fehlende Abschlüsse bleiben unklar und kosten die volle Reservierung. Doppelte und alte Meldungen erzeugen kein zweites Ergebnis. |
+| P2 Kontrollframes unter Budgetdruck | Ein ausgewählter blockierter Datenauftrag lässt nach zwei normalen Budget-Überholungen einen weiteren CAD-Versuch für einen passenden Kontrollframe mit erreichbarer Frist zu. Der Test tauscht die Protokolle und prüft das gemeinsame Limit, die Fristreihenfolge und die anschließende Bedienung des langen Datenauftrags. Weitere Fristen können zugunsten des Datenauftrags verstreichen. |
+| P3 Konfigurationsfehler | Fehlerinjektion bei Init, Profilwechsel mit Teilkonfiguration und Reset mit wartendem und aktivem TX. Wartende Aufträge melden beim fehlgeschlagenen Wechsel Treiberfehler. Ein erfolgloser Reset lässt TX gesperrt. Wiederherstellung setzt das letzte bestätigte Profil und wartet ein volles Beobachtungsfenster ab neuer bestätigter Funkruhe. |
+
+Auf Linux x86_64 mit GCC 14.2.0 bestanden Release und separater ASan/UBSan-Build jeweils **6/6 CTest**. LeakSanitizer war deaktiviert. Der Bibliotheksbuild mit `BUILD_TESTING=OFF` bestand separat. Alle 23 gültigen MeshCore-Vektoren blieben im Vergleich byte- und zeitgleich. Der Mischlasttest mit Seed `0x2ad15eed` ergab 934 Annahmen mit je genau einem Ergebnis. Die unabhängige Intervallrechnung über 129 Funkintervalle ergab 95/100 und 130/130 µs maximale Belegung der Testfenster. Der freie Kanal blieb mit maximal 22 µs unter der Testgrenze von 65 µs. Die ZInkCore-Baseline-Regression ergab erneut 268/268 Hosttests, 47/47 Manifeste und 12/12 gespeicherte Image-Hashes. [Ressourcenbedarf und Messbefehle](docs/RESOURCE_BUDGET.md#radio-manager-phase-2)
+
+Die drei Host-Builds wurden mit den folgenden Befehlen eingerichtet. Die ZInkCore-Baseline wurde wie im anschließenden Abschnitt beschrieben geprüft.
+
+```bash
+cmake -S . -B /tmp/zephpacket-review-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-review-release
+ctest --test-dir /tmp/zephpacket-review-release -V
+cmake -S . -B /tmp/zephpacket-review-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS=-Werror -DZEPHPACKET_SANITIZERS=ON
+cmake --build /tmp/zephpacket-review-asan
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/zephpacket-review-asan --output-on-failure
+cmake -S . -B /tmp/zephpacket-review-library -G Ninja -DBUILD_TESTING=OFF \
+  -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-review-library
+```
+
+Diese Etappe enthält ausschließlich Host-, Objekt- und Offline-Baseline-Nachweise. Die Zephyr-Integration, Geräte- und Funkprüfung stehen aus. Die Arbeits- und Prüfschritte waren auf ZephPacket und temporäre Verzeichnisse begrenzt.
+
+## Phase 2 – Hardwareunabhängiger Radio Manager vor Review
 
 Prüfstand ist der ZephPacket-Arbeitsbaum auf Basis `7a87d5825a45f75b590d715f119b196f265c8c2c` mit den Phase-2-Änderungen. `zephpacket_radio` ist eine separate heapfreie C99-Bibliothek. Verwaltungsframes verwenden dieselbe Zulassung wie Daten- und Kontrollframes. Terminalergebnisse unterscheiden bestätigtes TX mit tatsächlichem Sendeschluss, sicher ausgebliebenes TX und unklaren Ausgang. [API](include/zephpacket/radio.h) · [Architektur](docs/ARCHITECTURE.md#hardwareunabhängiger-stand-in-phase-2)
 

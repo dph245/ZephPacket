@@ -29,11 +29,13 @@ Den BLE-Kandidaten mit einer passenden BLE-MeshCore-Baseline, den Wi-Fi-Kandidat
 
 Ein Manager enthält acht Auftragsplätze mit je 255 B Nutzdatenpuffer, zwei Bandkonten mit je 64 Zeitabschnitten zu insgesamt 768 B pro Konto sowie Status und Treibervertrag. Er benötigt weder Heap noch globale veränderliche Daten. Die Ergebnisse nutzen die Auftragsplätze. Pro Pump-Aufruf durchsucht der Kern höchstens acht Auftragsplätze je Suchlauf und 64 Einträge im aktuellen Band für die Admission.
 
-| Ziel / Compiler | `sizeof(zp_radio)` | Auftragsplatz | GNU-`size` Textgruppe des Objekts | Größter statischer Stackframe |
+| Ziel / Compiler | `sizeof(zp_radio)` | Auftragsplatz | GNU-`size` Textgruppe des Objekts | Größter gemeldeter Stackframe |
 | --- | ---: | ---: | ---: | ---: |
-| Linux x86_64, GCC 14.2.0 | 4.648 B | 368 B | 4.548 B | 80 B |
-| Cortex-M4/Thumb, Zephyr SDK 1.0.1, GCC 14.3.0 | 4.488 B | 352 B | 3.336 B | 80 B |
-| ESP32-S3/Xtensa, Zephyr SDK 1.0.1, GCC 14.3.0 | 4.616 B | 368 B | 3.490 B | 80 B |
+| Linux x86_64, GCC 14.2.0 | 4.664 B | 368 B | 5.169 B | 80 B, auch dynamisch begrenzt |
+| Cortex-M4/Thumb, Zephyr SDK 1.0.1, GCC 14.3.0 | 4.496 B | 352 B | 4.004 B | 120 B statisch |
+| ESP32-S3/Xtensa, Zephyr SDK 1.0.1, GCC 14.3.0 | 4.624 B | 368 B | 4.172 B | 112 B statisch |
+
+Gegenüber dem reviewten Commit `b92f538` wächst der Manager je Instanz um 16 B auf x86_64 und um jeweils 8 B auf beiden MCU-Zielen. Auftragsplätze und Bandkonten behalten ihre Größe. Die synchronisierte IRQ-Ablage liegt beim Adapter. Der Manager hält beim Abholen einen Ereignisdatensatz auf dem Stack.
 
 Einzelobjekt `radio.o` mit `gcc -Os -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Werror -fstack-usage -ffunction-sections -fdata-sections -I include -c src/radio/radio.c -o radio.o`, für Cortex-M4 zusätzlich `-mcpu=cortex-m4 -mthumb`. Die Größe der Typen stammt aus separat kompilierten Symbolen mit Arraylänge `sizeof(Typ)`, gelesen per `nm -S --radix=d`. `size radio.o` meldete für `.data` und `.bss` jeweils null. Stackframes stammen aus der jeweiligen `.su`-Datei. Gesamtstack des Executors, Treiberaufrufe und I/O-Puffer sowie tatsächlich gelinkter Flash- und RAM-Bedarf sind erst am Firmware-Kandidaten messbar.
 

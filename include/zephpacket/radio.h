@@ -33,14 +33,17 @@ typedef struct {
     zp_radio_band bands[ZP_RADIO_BANDS];
     uint32_t cad_timeout_us;
     uint32_t cad_backoff_us;
-    uint32_t tx_callback_slack_us;
+    uint32_t tx_irq_slack_us; /* Maximum additional time for IRQ capture. */
 } zp_radio_config;
 
 typedef enum {
     ZP_RADIO_STARTED,
     ZP_RADIO_START_NO_RF,
+    ZP_RADIO_START_DEADLINE,
     ZP_RADIO_START_UNCERTAIN
 } zp_radio_start;
+
+typedef struct zp_radio_event zp_radio_event;
 
 typedef struct {
     /* Exclusive lifetime claim for this chip, enforced by the adapter. */
@@ -49,13 +52,29 @@ typedef struct {
      * radio. Report when that was confirmed in the executor's time domain.
      */
     bool (*quiesce)(void *context, uint64_t *confirmed_us);
-    bool (*configure)(void *context, zp_radio_profile profile); /* Must not transmit. */
+    bool (*configure)(void *context, zp_radio_profile profile); /* No RF even on failure. */
     bool (*rx_busy)(void *context); /* Includes RX re-arm and a driver that is not ready. */
     /* Pure estimate of an upper bound on modulation for this profile and length. */
     uint32_t (*reserve_us)(void *context, size_t length);
     bool (*begin_cad)(void *context, uint64_t token);
+    /* Bound from the executor's TX dispatch timestamp to physical RF start,
+     * including handoff, bus and chip latency. Zero means no elapsed tick.
+     * The deadline is absolute and exclusive, zero means none. At the final
+     * trigger the adapter must account for its remaining worst-case latency.
+     * Report DEADLINE only when this token cannot have generated RF and no
+     * pending command can still do so. Apply the same rule to deferred starts.
+     */
+    uint32_t max_tx_start_latency_us;
     zp_radio_start (*begin_tx)(void *context, uint64_t token,
-                               const uint8_t *frame, size_t length, uint32_t reserve_us);
+                               const uint8_t *frame, size_t length, uint32_t reserve_us,
+                               uint64_t dispatch_us, uint64_t deadline_us);
+    /* Nonblocking, synchronized take of a terminal TX record for this token.
+     * Publish at IRQ capture, ahead of any deferred notification. When polled
+     * after the capture cutoff, a record captured by that cutoff must already
+     * be visible. Leave captures newer than through_us pending. Discard old
+     * tokens without hiding the current record.
+     */
+    bool (*take_tx_event)(void *context, uint64_t token, uint64_t through_us, zp_radio_event *event);
 } zp_radio_driver;
 
 typedef enum {
@@ -64,15 +83,18 @@ typedef enum {
     ZP_RADIO_CAD_ERROR,
     ZP_RADIO_TX_DONE,
     ZP_RADIO_TX_NO_RF,
+    ZP_RADIO_TX_DEADLINE,
     ZP_RADIO_TX_UNCERTAIN
 } zp_radio_event_kind;
 
-typedef struct {
+struct zp_radio_event {
     zp_radio_event_kind kind;
     uint64_t token;
     uint64_t end_us; /* Driver-observed RF end, only for TX_DONE. */
     uint32_t airtime_us; /* For TX_DONE, zero when modulation duration was not measured. */
-} zp_radio_event;
+    uint64_t captured_us; /* TX only, IRQ capture on the executor's monotonic clock. */
+    uint64_t latest_start_us; /* TX_DONE only, actual RF start or a proven upper bound. */
+};
 
 typedef struct {
     zp_radio_protocol protocol;
@@ -159,8 +181,8 @@ typedef struct {
 } zp_radio;
 
 /* Call from a single executor. The driver reports events to it without reentry.
- * TX_DONE, TX_NO_RF, CAD_CLEAR and CAD_BUSY end their corresponding driver
- * operation. TX_DONE/NO_RF and START_NO_RF prove that no more RF can follow
+ * TX_DONE, TX_NO_RF, TX_DEADLINE, CAD_CLEAR and CAD_BUSY end their corresponding
+ * driver operation. TX_DONE/NO_RF/DEADLINE and START_NO_RF/DEADLINE prove no more RF can follow
  * for that token, including when a TX callback is late.
  * The driver must enforce the reserved upper bound even without a completion.
  * init requires unused storage. On false no claim was taken. On true, check
@@ -172,8 +194,9 @@ bool zp_radio_faulted(const zp_radio *radio);
 /* Uses the time last supplied to the executor. The accepted bytes are copied. */
 zp_radio_submit_status zp_radio_submit(zp_radio *radio, zp_radio_request request,
                                        const uint8_t *frame, size_t length, uint64_t *id);
-/* Pump on events and when deadlines, timeouts, backoff or budget can become
- * due. After an operation ends, drain results and pump again to select work.
+/* The event argument carries CAD only. TX records are taken from the driver
+ * before checking a TX timeout. Pump on notifications, deadlines, timeouts,
+ * backoff or budget. Drain results before pumping again to select work.
  */
 void zp_radio_step(zp_radio *radio, uint64_t now_us, const zp_radio_event *event);
 void zp_radio_disconnect(zp_radio *radio, uint64_t now_us, uint32_t owner);

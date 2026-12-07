@@ -15,7 +15,7 @@
 enum { TRACE_MAX = 1024, FAKE_IDLE = 0, FAKE_CAD, FAKE_TX };
 
 typedef struct {
-    uint64_t start, end, token;
+    uint64_t call, start, end, token;
     uint32_t reserved;
     uint8_t band;
     uint8_t length;
@@ -24,13 +24,15 @@ typedef struct {
 
 typedef struct {
     transmission trace[TRACE_MAX];
-    size_t starts, tx_calls, cad_calls;
-    uint64_t now, token;
+    size_t starts, tx_calls, cad_calls, config_calls;
+    uint64_t now, token, last_deadline;
     zp_radio_profile profile;
     zp_radio_start start_status;
+    zp_radio_event captured;
     unsigned operation;
     bool claimed, rx_busy, fail_cad, fail_stop, fail_config;
-    uint32_t stop_delay;
+    bool capture_pending, defer_deadline;
+    uint32_t stop_delay, trigger_delay, start_delay;
 } fake;
 
 static bool claim(void *context)
@@ -55,8 +57,12 @@ static bool quiesce(void *context, uint64_t *confirmed)
     if (device->fail_stop)
         return false;
     device->now += device->stop_delay;
-    if (device->operation == FAKE_TX)
-        end_rf(device, device->now);
+    if (device->operation == FAKE_TX) {
+        if (device->now <= device->trace[device->starts - 1].start)
+            --device->starts;
+        else
+            end_rf(device, device->now);
+    }
     device->operation = FAKE_IDLE;
     *confirmed = device->now;
     return true;
@@ -66,9 +72,10 @@ static bool configure(void *context, zp_radio_profile profile)
 {
     fake *device = context;
     CHECK(device->claimed && device->operation == FAKE_IDLE);
+    ++device->config_calls;
+    device->profile = profile; /* Simulate a partial write even when configure fails. */
     if (device->fail_config)
         return false;
-    device->profile = profile;
     return true;
 }
 
@@ -95,12 +102,25 @@ static bool begin_cad(void *context, uint64_t token)
 }
 
 static zp_radio_start begin_tx(void *context, uint64_t token, const uint8_t *frame,
-                               size_t length, uint32_t reserve)
+                               size_t length, uint32_t reserve, uint64_t dispatch,
+                               uint64_t deadline)
 {
     fake *device = context;
     CHECK(device->claimed && device->operation == FAKE_IDLE && device->token == token);
     CHECK(!device->rx_busy && device->profile.protocols && reserve == length);
+    CHECK(dispatch == device->now);
     ++device->tx_calls;
+    device->last_deadline = deadline;
+    const uint64_t trigger = device->now + device->trigger_delay;
+    const uint64_t start = trigger + device->start_delay;
+    if (deadline && start >= deadline) {
+        if (!device->defer_deadline)
+            return ZP_RADIO_START_DEADLINE;
+        device->captured = (zp_radio_event){.kind = ZP_RADIO_TX_DEADLINE, .token = token,
+                                            .captured_us = trigger};
+        device->capture_pending = true;
+        return ZP_RADIO_STARTED;
+    }
     if (device->start_status == ZP_RADIO_START_NO_RF)
         return ZP_RADIO_START_NO_RF;
     CHECK(device->starts < TRACE_MAX);
@@ -108,7 +128,8 @@ static zp_radio_start begin_tx(void *context, uint64_t token, const uint8_t *fra
         CHECK(device->trace[device->starts - 1].end <= device->now);
     transmission *tx = &device->trace[device->starts++];
     *tx = (transmission){
-        .start = device->now, .end = device->now + reserve, .token = token, .reserved = reserve,
+        .call = device->now, .start = start, .end = start + reserve, .token = token,
+        .reserved = reserve,
         .band = device->profile.band, .length = (uint8_t)length,
     };
     memcpy(tx->bytes, frame, length);
@@ -116,8 +137,23 @@ static zp_radio_start begin_tx(void *context, uint64_t token, const uint8_t *fra
     return device->start_status;
 }
 
-static const zp_radio_driver driver = {claim, quiesce, configure, rx_busy,
-                                       reserve_us, begin_cad, begin_tx};
+static bool take_tx_event(void *context, uint64_t token, uint64_t through, zp_radio_event *event)
+{
+    fake *device = context;
+    if (!device->capture_pending || device->captured.captured_us > through)
+        return false;
+    device->capture_pending = false;
+    if (device->captured.token != token)
+        return false;
+    *event = device->captured;
+    return true;
+}
+
+static const zp_radio_driver driver = {
+    .claim = claim, .quiesce = quiesce, .configure = configure, .rx_busy = rx_busy,
+    .reserve_us = reserve_us, .begin_cad = begin_cad, .begin_tx = begin_tx,
+    .take_tx_event = take_tx_event,
+};
 
 static const zp_radio_profile dual = {100, 0, 3};
 static const zp_radio_profile mesh = {101, 0, 1};
@@ -137,6 +173,22 @@ static void step(zp_radio *radio, fake *device, uint64_t now)
     zp_radio_step(radio, now, NULL);
 }
 
+static void capture(fake *device, zp_radio_event_kind kind, uint64_t irq,
+                    uint64_t end, uint32_t measured)
+{
+    CHECK(device->operation == FAKE_TX);
+    CHECK(!device->capture_pending || device->captured.token != device->token);
+    const uint64_t start = device->trace[device->starts - 1].start;
+    if (kind == ZP_RADIO_TX_DONE || kind == ZP_RADIO_TX_NO_RF) {
+        end_rf(device, end);
+        device->operation = FAKE_IDLE;
+    }
+    device->captured = (zp_radio_event){.kind = kind, .token = device->token, .end_us = end,
+                                        .airtime_us = measured, .captured_us = irq,
+                                        .latest_start_us = start};
+    device->capture_pending = true;
+}
+
 static void event(zp_radio *radio, fake *device, uint64_t now, zp_radio_event_kind kind,
                   uint64_t end, uint32_t measured)
 {
@@ -144,13 +196,14 @@ static void event(zp_radio *radio, fake *device, uint64_t now, zp_radio_event_ki
     if (kind == ZP_RADIO_CAD_CLEAR || kind == ZP_RADIO_CAD_BUSY) {
         CHECK(device->operation == FAKE_CAD);
         device->operation = FAKE_IDLE;
-    } else if (kind == ZP_RADIO_TX_DONE || kind == ZP_RADIO_TX_NO_RF) {
-        CHECK(device->operation == FAKE_TX);
-        end_rf(device, end);
-        device->operation = FAKE_IDLE;
     }
-    const zp_radio_event received = {kind, device->token, end, measured};
-    zp_radio_step(radio, now, &received);
+    if (kind <= ZP_RADIO_CAD_ERROR) {
+        const zp_radio_event received = {.kind = kind, .token = device->token};
+        zp_radio_step(radio, now, &received);
+    } else {
+        capture(device, kind, now, end, measured);
+        zp_radio_step(radio, now, NULL);
+    }
 }
 
 static uint64_t submit(zp_radio *radio, zp_radio_protocol protocol, zp_radio_class priority,
@@ -200,7 +253,7 @@ static void test_lifecycle(void)
     CHECK(device.cad_calls == 1);
     step(&radio, &device, 1007);
     CHECK(device.cad_calls == 2 && device.token != old_token);
-    const zp_radio_event stale = {ZP_RADIO_CAD_CLEAR, old_token, 0, 0};
+    const zp_radio_event stale = {.kind = ZP_RADIO_CAD_CLEAR, .token = old_token};
     zp_radio_step(&radio, 1007, &stale);
     CHECK(!device.tx_calls);
     device.rx_busy = true;
@@ -217,8 +270,8 @@ static void test_lifecycle(void)
     zp_radio_result report = result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
     CHECK(report.end_us == 1024 && report.charged_us == 10 && report.measured_us == 10);
     CHECK(report.profile_id == dual.id && report.owner == 77 && report.tag == 0xfeed00a2u);
-    const zp_radio_event duplicate = {ZP_RADIO_TX_DONE, device.token, 1024, 10};
-    zp_radio_step(&radio, 1026, &duplicate);
+    device.capture_pending = true; /* Re-deliver the immutable captured record. */
+    step(&radio, &device, 1026);
     no_result(&radio);
 
     const uint64_t expires = submit(&radio, ZP_RADIO_MESHCORE, ZP_RADIO_DATA, 12, 1, 0, 1030, 1035);
@@ -308,10 +361,13 @@ static void test_faults(void)
     step(&radio, &device, 1018);
     device.start_status = ZP_RADIO_STARTED;
     event(&radio, &device, 1019, ZP_RADIO_CAD_CLEAR, 0, 0);
-    step(&radio, &device, 1054);
+    step(&radio, &device, 1055);
     CHECK(result(&radio, id, ZP_RADIO_UNKNOWN, ZP_RADIO_TX_TIMEOUT).charged_us == 30);
-    const zp_radio_event late = {ZP_RADIO_TX_DONE, device.token, 1049, 30};
-    zp_radio_step(&radio, 1055, &late);
+    device.captured = (zp_radio_event){.kind = ZP_RADIO_TX_DONE, .token = device.token,
+                                       .end_us = 1049, .airtime_us = 30, .captured_us = 1055,
+                                       .latest_start_us = 1019};
+    device.capture_pending = true;
+    step(&radio, &device, 1055);
     no_result(&radio);
 
     id = submit(&radio, ZP_RADIO_MESHCORE, ZP_RADIO_DATA, 30, 3, 2, 0, 0);
@@ -374,10 +430,14 @@ static void test_busy_and_recovery(void)
     step(&radio, &device, 2102);
     CHECK(device.operation == FAKE_IDLE);
     step(&radio, &device, 2103);
-    const zp_radio_event stale = {ZP_RADIO_TX_DONE, old_token, 1103, 1};
-    zp_radio_step(&radio, 2103, &stale);
+    device.captured = (zp_radio_event){.kind = ZP_RADIO_TX_DONE, .token = old_token,
+                                       .end_us = 1103, .airtime_us = 1, .captured_us = 1103,
+                                       .latest_start_us = 1102};
+    device.capture_pending = true;
     CHECK(device.tx_calls == 1 && device.operation == FAKE_CAD);
     event(&radio, &device, 2104, ZP_RADIO_CAD_CLEAR, 0, 0);
+    step(&radio, &device, 2105);
+    no_result(&radio);
     event(&radio, &device, 2204, ZP_RADIO_TX_DONE, 2204, 101);
     CHECK(zp_radio_faulted(&radio));
     CHECK(result(&radio, id, ZP_RADIO_UNKNOWN, ZP_RADIO_DRIVER_FAULT).charged_us == 100);
@@ -391,6 +451,79 @@ static void clear_and_send(zp_radio *radio, fake *device, uint64_t start, uint32
     event(radio, device, start, ZP_RADIO_CAD_CLEAR, 0, 0);
     CHECK(device->operation == FAKE_TX);
     event(radio, device, start + length, ZP_RADIO_TX_DONE, start + length, length);
+}
+
+static void test_physical_start_deadline(void)
+{
+    for (unsigned scenario = 0; scenario < 4; ++scenario) {
+        zp_radio radio;
+        static fake device;
+        device = (fake){0};
+        zp_radio_driver bounded = driver;
+        bounded.max_tx_start_latency_us = scenario == 3 ? 5 : 4;
+        device.trigger_delay = scenario == 2 ? 3 : 2;
+        device.start_delay = scenario == 0 ? 2 : 3;
+        device.defer_deadline = scenario == 2;
+        CHECK(zp_radio_init(&radio, bounded, &device, config, dual, 0));
+        const uint64_t id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_DATA, 10, 4, 1, 0, 1006);
+        step(&radio, &device, 1000);
+        event(&radio, &device, 1001, ZP_RADIO_CAD_CLEAR, 0, 0);
+
+        if (scenario == 0) {
+            CHECK(device.tx_calls == 1 && device.last_deadline == 1006);
+            CHECK(device.starts == 1 && device.trace[0].call == 1001);
+            CHECK(device.trace[0].start == 1005);
+            capture(&device, ZP_RADIO_TX_DONE, 1016, 1015, 10);
+            step(&radio, &device, 1030);
+            CHECK(result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED).end_us == 1015);
+        } else {
+            CHECK(device.starts == 0);
+            if (scenario == 3) {
+                CHECK(!device.tx_calls); /* The manager's bound already reaches the deadline. */
+            } else {
+                CHECK(device.tx_calls == 1 && device.last_deadline == 1006);
+                if (scenario == 2) {
+                    no_result(&radio);
+                    step(&radio, &device, 1003);
+                    no_result(&radio);
+                    step(&radio, &device, 1007);
+                }
+            }
+            CHECK(result(&radio, id, ZP_RADIO_NOT_SENT, ZP_RADIO_DEADLINE).charged_us == 0);
+        }
+        no_result(&radio);
+    }
+}
+
+static void test_irq_capture_cutoff(void)
+{
+    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+        zp_radio radio;
+        static fake device;
+        init(&radio, &device, config, dual);
+        const uint64_t id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_CONTROL, 10, 4, 1, 0, 0);
+        step(&radio, &device, 1000);
+        event(&radio, &device, 1000, ZP_RADIO_CAD_CLEAR, 0, 0);
+        step(&radio, &device, 1015); /* The inclusive IRQ cutoff has not elapsed. */
+        no_result(&radio);
+        if (scenario < 2)
+            capture(&device, ZP_RADIO_TX_DONE, 1015 + scenario, 1010, 10);
+
+        /* Process the timer first. The driver record wins if it was captured
+         * by the cutoff, even without a completion notification to the executor.
+         */
+        step(&radio, &device, 1040);
+        if (scenario == 0) {
+            const zp_radio_result report = result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+            CHECK(report.end_us == 1010 && report.measured_us == 10);
+            device.capture_pending = true;
+        } else {
+            const zp_radio_result report = result(&radio, id, ZP_RADIO_UNKNOWN, ZP_RADIO_TX_TIMEOUT);
+            CHECK(!report.end_us && report.charged_us == 10);
+        }
+        step(&radio, &device, 1050);
+        no_result(&radio);
+    }
 }
 
 static void test_budget_bypass(void)
@@ -417,6 +550,120 @@ static void test_budget_bypass(void)
     result(&radio, long_id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
     clear_and_send(&radio, &device, 2180, 10);
     result(&radio, short_id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+    no_result(&radio);
+}
+
+static void test_deadline_control_under_budget_pressure(void)
+{
+    for (unsigned protocol = 0; protocol < ZP_RADIO_PROTOCOLS; ++protocol) {
+        zp_radio radio;
+        static fake device;
+        init(&radio, &device, config, dual);
+        const zp_radio_protocol data = (zp_radio_protocol)protocol;
+        const zp_radio_protocol peer = (zp_radio_protocol)(1u - protocol);
+        uint64_t id = submit(&radio, data, ZP_RADIO_DATA, 60, 1, 1, 0, 0);
+        clear_and_send(&radio, &device, 1000, 60);
+        result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+
+        const uint64_t long_id = submit(&radio, data, ZP_RADIO_DATA, 80, 2, 1, 0, 0);
+        /* Two ordinary control turns, then two fitting bypasses of the
+         * waiting data frame once the normal control burst is exhausted.
+         */
+        for (uint64_t t = 1060; t < 1068; t += 2) {
+            id = submit(&radio, peer, ZP_RADIO_CONTROL, 2, 3, 1, 0, 0);
+            clear_and_send(&radio, &device, t, 2);
+            result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+        }
+        const uint64_t too_long = submit(&radio, peer, ZP_RADIO_CONTROL, 33, 4, 3, 0, 1079);
+        const uint64_t no_deadline = submit(&radio, peer, ZP_RADIO_CONTROL, 5, 5, 3, 0, 0);
+        const uint64_t urgent_later = submit(&radio, data, ZP_RADIO_CONTROL, 6, 6, 2, 0, 1085);
+        const uint64_t urgent_first = submit(&radio, peer, ZP_RADIO_CONTROL, 10, 7, 3, 0, 1081);
+        clear_and_send(&radio, &device, 1070, 10);
+        CHECK(device.trace[5].bytes[0] == 7); /* Earliest fitting deadline across both protocols. */
+        result(&radio, urgent_first, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+        step(&radio, &device, 1080);
+        result(&radio, too_long, ZP_RADIO_NOT_SENT, ZP_RADIO_DEADLINE);
+        CHECK(device.operation == FAKE_IDLE); /* No second urgent bypass, despite enough airtime. */
+        step(&radio, &device, 1085);
+        result(&radio, urgent_later, ZP_RADIO_NOT_SENT, ZP_RADIO_DEADLINE);
+        step(&radio, &device, 2059);
+        CHECK(device.operation == FAKE_IDLE);
+        clear_and_send(&radio, &device, 2100, 80);
+        CHECK(device.trace[6].bytes[0] == 2);
+        result(&radio, long_id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+        clear_and_send(&radio, &device, 2180, 5);
+        result(&radio, no_deadline, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+        no_result(&radio);
+    }
+}
+
+static void check_offline(zp_radio *radio, fake *device, uint64_t now)
+{
+    const uint8_t bytes[] = {1};
+    const zp_radio_request request = {.protocol = ZP_RADIO_MESHCORE};
+    uint64_t id = 0;
+    const size_t cad = device->cad_calls;
+    const size_t tx = device->tx_calls;
+    CHECK(zp_radio_faulted(radio));
+    CHECK(zp_radio_submit(radio, request, bytes, sizeof(bytes), &id) == ZP_RADIO_OFFLINE && !id);
+    step(radio, device, now);
+    CHECK(device->cad_calls == cad && device->tx_calls == tx);
+}
+
+static void test_configuration_faults(void)
+{
+    zp_radio radio;
+    static fake device;
+    device = (fake){.fail_config = true};
+    CHECK(zp_radio_init(&radio, driver, &device, config, dual, 0));
+    CHECK(device.config_calls == 1 && device.claimed);
+    check_offline(&radio, &device, 1500);
+    no_result(&radio);
+
+    device.fail_config = false;
+    device.stop_delay = 7;
+    CHECK(zp_radio_reset(&radio, 1500));
+    uint64_t id = submit(&radio, ZP_RADIO_MESHCORE, ZP_RADIO_DATA, 60, 1, 1, 0, 0);
+    step(&radio, &device, 2506);
+    CHECK(!device.cad_calls);
+    clear_and_send(&radio, &device, 2507, 60);
+    result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+
+    id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_CONTROL, 15, 2, 2, 0, 0);
+    device.fail_config = true;
+    CHECK(!zp_radio_set_profile(&radio, 2567, other));
+    CHECK(device.profile.id == other.id); /* The failed profile reached the hardware. */
+    CHECK(result(&radio, id, ZP_RADIO_NOT_SENT, ZP_RADIO_DRIVER_FAULT).profile_id == dual.id);
+    check_offline(&radio, &device, 2600);
+    no_result(&radio);
+
+    CHECK(!zp_radio_reset(&radio, 2600));
+    check_offline(&radio, &device, 2700);
+    device.fail_config = false;
+    CHECK(zp_radio_reset(&radio, 2700));
+    CHECK(device.profile.id == dual.id);
+    id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_DATA, 90, 3, 1, 0, 0);
+    step(&radio, &device, 3706);
+    CHECK(device.cad_calls == 1);
+    step(&radio, &device, 3707);
+    event(&radio, &device, 3707, ZP_RADIO_CAD_CLEAR, 0, 0);
+    const uint64_t queued = submit(&radio, ZP_RADIO_MESHCORE, ZP_RADIO_DATA, 100, 4, 2, 0, 0);
+    device.fail_config = true;
+    device.now = 3708;
+    CHECK(!zp_radio_reset(&radio, 3708));
+    result(&radio, queued, ZP_RADIO_NOT_SENT, ZP_RADIO_RESET);
+    CHECK(result(&radio, id, ZP_RADIO_UNKNOWN, ZP_RADIO_RESET).charged_us == 90);
+    check_offline(&radio, &device, 3800);
+    no_result(&radio);
+
+    device.fail_config = false;
+    CHECK(zp_radio_reset(&radio, 3800));
+    CHECK(zp_radio_set_profile(&radio, 3807, other));
+    id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_CONTROL, 130, 5, 2, 0, 0);
+    step(&radio, &device, 5006);
+    CHECK(device.cad_calls == 2);
+    clear_and_send(&radio, &device, 5007, 130);
+    result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
     no_result(&radio);
 }
 
@@ -718,7 +965,11 @@ int main(void)
     test_queues();
     test_faults();
     test_busy_and_recovery();
+    test_physical_start_deadline();
+    test_irq_capture_cutoff();
     test_budget_bypass();
+    test_deadline_control_under_budget_pressure();
+    test_configuration_faults();
     test_profile_and_reboot();
     test_mesh_only();
     test_fairness();

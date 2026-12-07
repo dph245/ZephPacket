@@ -35,6 +35,8 @@ Die Phase-2-Hostgrenze für den freien Kanal beträgt 65 µs virtuelle Zeit zwis
 
 Die Referenz summiert die exakten Überlappungen der Fake-RF-Intervalle an allen Start- und Endpunkten sowie deren Verschiebungen um eine Fensterlänge. Ein absichtlich verletzender Grenzfall prüft, dass ein Überschreiten über zwei gleich ausgerichtete Blöcke erkannt wird. Eine zweite, lineare Historie prüft bei jedem Start, ob die neue volle Reservierung zusammen mit konservativen Buchungen aus dem laufenden Fenster unter dem Limit bleibt. Diese Prüfungen greifen weder auf die Manager-Historie noch auf seine Abschnittsberechnung zu. [Testquelltext](../tests/radio/test_radio.c)
 
+Die Review-Regressionen variieren den physischen Start um die exklusive Deadline, prüfen einen rechtzeitig erfassten Abschluss bei verzögerter Verarbeitung und tauschen die Protokolle beim Kontrollvorrang unter Budgetdruck. Der Budgetfall umfasst einen zu großen Kontrollframe, einen ohne Frist, den frühesten passenden Kontrollframe, einen weiteren wartenden Kontrollframe und das Wiederanlaufen des langen Datenauftrags nach ausreichend freiem Budget. Konfigurationsfehler werden beim Initialisieren, beim Profilwechsel nach simulierter Teilkonfiguration und beim Reset mit aktivem und wartendem TX injiziert. Die Tests prüfen die Wiederfreigabe exakt ab Ablauf des Fensters nach bestätigter Funkruhe.
+
 ## Anwendungen und Transporte
 
 - **MeshCore:** vorhandene Companion-App mit denselben Kernabläufen über BLE, USB und auf Heltec separat über Wi-Fi. Connect, Subscribe, Nachrichten, Kontakte, Einstellungen, Disconnect, Neustart und gleichzeitiger AX.25-Verkehr. Repeater-Regressionsfälle prüfen gültiges Routing und unveränderte Firmware-Gegenstellen.
