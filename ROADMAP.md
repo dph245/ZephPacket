@@ -37,7 +37,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 2 – Gemeinsamer Radio Manager
 
-**Status:** Offline-Adapter unabhängig nachgeprüft. `main` und `phase2-adapter-offline-reviewed` zeigen auf `c3486de`. Der separate Kandidat `codex/phase2-hardware-binding` enthält die native SPI-/DIO-Anbindung für RX und CAD-only und steht zur unabhängigen Review. Physischer TX bleibt gesperrt. Zielgeräte-Zeitmessungen, RF-Ruhe, physischer TX-Start-/Abschlussnachweis und gesonderte TX-Freigabe stehen aus. Phase 3 bleibt an die Abnahme des Radio Managers gebunden. [Projektstand](PROJECT_STATUS.md#phase-2--native-spi-dio-anbindung)
+**Status:** Offline-Adapter unabhängig nachgeprüft. `main` und `phase2-adapter-offline-reviewed` zeigen auf `c3486de`. Der separate Kandidat `codex/phase2-hardware-binding` enthält die Korrektur der drei Reviewbefunde zu `83d5002` und steht zur unabhängigen Nachprüfung. Die RX-/CAD-only-Geräteabnahme bleibt zurückgestellt. Physischer TX bleibt gesperrt. Zielgeräte-Zeitmessungen, RF-Ruhe, physischer TX-Start-/Abschlussnachweis und gesonderte TX-Freigabe stehen aus. Phase 3 bleibt an die Abnahme des Radio Managers gebunden. [Projektstand](PROJECT_STATUS.md#phase-2--native-spi-dio-anbindung)
 
 - **Umfang und Voraussetzung:** Bestehender MeshCore-Datenpfad mit TX-Baseline und geprüfter RX-/CAD-Abstraktion. Phasenübergreifend vorbereitbar ist das Fake-Radio.
 - **Arbeitspakete:** Radio-Zustandsmaschine, RX- und TX-Besitz, Scheduler, gemeinsames Airtime-Gate, persistente beziehungsweise konservativ geschlossene Budgetwiederaufnahme, Fehler- und Diagnoseverträge. SX1262- und LR1110-Smoke-Builds. Interne Monitoring-Ereignisse früh festlegen.

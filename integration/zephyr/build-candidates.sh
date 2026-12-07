@@ -44,6 +44,12 @@ if [[ -f "$hw_patch" ]]; then
 else
   cp "$integration/hardware/zephyr.patch" "$hw_patch"
 fi
+spim_patch=zephcore/patches/zephyr/9999-zephpacket-zzz-nrfx-spim-timeout.patch
+if [[ -f "$spim_patch" ]]; then
+  cmp "$integration/hardware/nrfx-spim-timeout.patch" "$spim_patch"
+else
+  cp "$integration/hardware/nrfx-spim-timeout.patch" "$spim_patch"
+fi
 sx_patch=zephcore/patches/zephyr/9999-zephpacket-offline.patch
 if [[ -f "$sx_patch" ]]; then
   cmp "$integration/zephyr.patch" "$sx_patch"

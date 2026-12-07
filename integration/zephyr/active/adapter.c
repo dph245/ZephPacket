@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "adapter.h"
+#include "cad_timing.h"
 
 BUILD_ASSERT(IS_ENABLED(CONFIG_ARCH_POSIX));
 
@@ -192,11 +193,11 @@ bool zp_sim_take_cad(struct zp_sim_adapter *adapter, zp_radio_event *event)
     }
     struct zp_chip_status status;
     *event = (zp_radio_event){.token = adapter->token, .kind = ZP_RADIO_CAD_ERROR};
-    if (edge.captured_us >= adapter->cad_started_by_us &&
-        edge.captured_us - adapter->cad_started_by_us >= adapter->bounds.cad_min_us &&
-        edge.captured_us <= adapter->cutoff && read_chip(adapter, &status) &&
-        confirmed_quiet(adapter, status) &&
-        zp_zephyr_now_us() - adapter->dispatch <= adapter->bounds.cad_max_us) {
+    if (zp_cad_edge_in_window(edge.captured_us, adapter->cad_started_by_us,
+                              adapter->bounds.cad_min_us, adapter->cutoff) &&
+        read_chip(adapter, &status) && confirmed_quiet(adapter, status) &&
+        zp_cad_decision_in_window(zp_zephyr_now_us(), adapter->dispatch,
+                                  adapter->bounds.cad_max_us)) {
         if (status.irq == ZP_CHIP_IRQ_CAD_CLEAR_FLAG) {
             event->kind = ZP_RADIO_CAD_CLEAR;
         } else if (status.irq == ZP_CHIP_IRQ_CAD_BUSY_FLAG) {

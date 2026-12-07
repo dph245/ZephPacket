@@ -178,3 +178,28 @@ Gemessen aus 16 Pristine-Builds. Acht Companion-Profile wurden jeweils mit und o
 Bei Heltec kommen in der App-Region `iram0_0_seg` in beiden Varianten je 60 B gegenüber der passiven Referenz hinzu. IROM und DROM sind eigene Adressabbildungen und im Linkerauszug separat aufgeführt. Die MCUboot-Binärdateien sind pro Profil zwischen Ring aus und Ring an bytegleich. Die konfigurierte Libc-Arena beträgt für Heltec BLE 104.212 B ohne und 103.564 B mit Ring. Für Heltec Wi-Fi sind es 62.972 B und 62.324 B. Die dedizierten DIO-Workqueues benötigen keine neuen Stackreservierungen. Alle aufgelösten App-Kconfig-Werte stimmen nach Normalisierung des West-Pfads mit der passiven Referenz überein. Kontakte bleiben bei 350 für M1 und T1000-E sowie 120 für Heltec. [Linker-, ELF-, Kconfig- und TX-Sperrenauszüge](phase2-zephyr/hardware-link-evidence.txt) · [SHA-256 der 32 App-, Bootloader- und UF2-Artefakte](phase2-zephyr/hardware-artifacts.sha256)
 
 Die 16 Ringplätze belegen im ELF 640 B. Die Zähler belegen in beiden Varianten 104 B. Der Unterschied der gesamten RAM-Region umfasst zusätzlich Verwaltungsvariablen und Alignment. Die Werte sind statische Buildmessungen. Heap-Tiefstände, Stack-Hochwasser und Geräte-Latenzen werden im [Geräteprüfplan](phase2-zephyr/HARDWARE_REVIEW.md#geräteabnahme-für-rx-und-cad-only) erhoben.
+
+## Nachprüfung des nativen Kandidaten gegen 83d5002
+
+Die Angaben sind belegte Bytes aus den App-Linkerberichten. Das Delta in Klammern bezieht sich jeweils auf dasselbe Profil mit demselben Ringmodus vom nativen Kandidaten `83d5002`. Auf Heltec enthält RAM die Region `dram0_0_seg`. IRAM ist `iram0_0_seg`.
+
+| Companion | Profil | Ring | Flash (B) | RAM (B) | IRAM (B) |
+| --- | --- | --- | ---: | ---: | ---: |
+| m1 | meshcore | aus | 508.400 (+1.124) | 229.024 (+64) | – |
+| m1 | meshcore | an | 508.576 (+1.124) | 229.664 (+64) | – |
+| m1 | dual | aus | 508.432 (+1.108) | 229.024 (+64) | – |
+| m1 | dual | an | 508.608 (+1.108) | 229.664 (+64) | – |
+| t1000 | meshcore | aus | 390.816 (+1.068) | 220.832 (+0) | – |
+| t1000 | meshcore | an | 390.992 (+1.068) | 221.472 (+0) | – |
+| t1000 | dual | aus | 390.848 (+1.052) | 220.832 (+0) | – |
+| t1000 | dual | an | 391.024 (+1.052) | 221.472 (+0) | – |
+| heltec-ble | meshcore | aus | 654.276 (+16) | 294.912 (+16) | 90.672 (+0) |
+| heltec-ble | meshcore | an | 654.276 (+16) | 295.560 (+16) | 90.672 (+0) |
+| heltec-ble | dual | aus | 654.276 (+16) | 294.912 (+16) | 90.672 (+0) |
+| heltec-ble | dual | an | 654.276 (+16) | 295.560 (+16) | 90.672 (+0) |
+| heltec-wifi | meshcore | aus | 879.572 (+16) | 336.152 (+16) | 72.080 (+0) |
+| heltec-wifi | meshcore | an | 879.572 (+16) | 336.800 (+16) | 72.080 (+0) |
+| heltec-wifi | dual | aus | 879.572 (+16) | 336.152 (+16) | 72.080 (+0) |
+| heltec-wifi | dual | an | 879.572 (+16) | 336.800 (+16) | 72.080 (+0) |
+
+Die aufgelöste App-Kconfig ist für alle 16 Paare nach Normalisierung der West-Pfade identisch. MCUboot ist in allen acht Heltec-Paaren bytegleich zu `83d5002`. Der Diagnose-FIFO speichert weiterhin 16 Datensätze mit 640 B Nutzspeicher und separatem Verlustzähler. Die Symbolauszüge belegen die native TX-Abweisung in den tatsächlich gelinkten App-Einstiegen. [Linker- und ELF-Auszüge](phase2-zephyr/hardware-review-link-evidence.txt) · [32 Image-Hashes](phase2-zephyr/hardware-review-artifacts.sha256)

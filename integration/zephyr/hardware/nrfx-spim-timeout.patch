@@ -1,0 +1,98 @@
+--- a/drivers/spi/spi_nrfx_spim.c
++++ b/drivers/spi/spi_nrfx_spim.c
+@@ -15,6 +15,7 @@
+ struct driver_data {
+ 	struct spi_nrfx_common_data common;
+ 	struct spi_context ctx;
++	bool transfer_active;
+ #if CONFIG_MULTITHREADING
+ 	struct k_sem wake_sem;
+ #else
+@@ -31,6 +32,7 @@
+ 	struct driver_data *dev_data = dev->data;
+ 	const struct spi_config *spi_cfg = dev_data->ctx.config;
+ 
++	dev_data->transfer_active = false;
+ 	if (ret || (spi_cfg->operation & SPI_HOLD_ON_CS) == 0) {
+ 		spi_nrfx_spim_common_cs_clear(dev, spi_cfg);
+ 	}
+@@ -92,6 +94,10 @@
+ static void spim_evt_handler(const struct device *dev, int ret)
+ {
+ 	struct driver_data *dev_data = dev->data;
++
++	if (!dev_data->transfer_active) {
++		return;
++	}
+ 
+ 	if (ret < 0) {
+ 		transfer_end(dev, ret);
+@@ -158,21 +164,39 @@
+ #endif
+ 
+ 	spi_nrfx_spim_common_cs_set(dev, spi_cfg);
++	dev_data->transfer_active = true;
+ 	transfer_start(dev);
+ 
+ 	ret = spi_context_wait_for_completion(&dev_data->ctx);
+-	if (ret == 0) {
+-		if (spi_cfg->operation & SPI_LOCK_ON) {
+-			goto exit;
+-		} else {
+-			goto release_exit;
++	if (ret == -ETIMEDOUT) {
++		/* The SPIM and its interrupt run on the same core on the pinned
++		 * nRF targets. Keep the SPI context owned until abort, CS and
++		 * any late completion have been retired. */
++		unsigned int key = irq_lock();
++		bool abort = dev_data->transfer_active;
++
++		if (abort) {
++			dev_data->transfer_active = false;
++			spi_nrfx_spim_common_transfer_stop(dev);
+ 		}
+-	}
+-
+-	if (ret == -ETIMEDOUT) {
+-		spi_nrfx_spim_common_transfer_stop(dev);
+-		spi_context_wait_for_completion(&dev_data->ctx);
+-	}
++		if (abort || (spi_cfg->operation & SPI_HOLD_ON_CS)) {
++			spi_nrfx_spim_common_cs_clear(dev, spi_cfg);
++		}
++		spi_context_clear_completion(&dev_data->ctx);
++		irq_unlock(key);
++		if (abort) {
++			pm_device_runtime_put(dev);
++		}
++
++		/* A timed-out transfer never retains ownership, even with LOCK_ON. */
++		spi_context_unlock_unconditionally(&dev_data->ctx);
++		goto exit;
++	}
++	if (ret == 0 && (spi_cfg->operation & SPI_LOCK_ON)) {
++		goto exit;
++	}
++	/* Completion has already released the PM reference, including errors. */
++	goto release_exit;
+ 
+ put_release_exit:
+ 	pm_device_runtime_put(dev);
+--- a/drivers/spi/spi_nrfx_spim_common.c
++++ b/drivers/spi/spi_nrfx_spim_common.c
+@@ -454,7 +454,15 @@
+ 	struct spi_nrfx_common_data *dev_data = dev->data;
+ 	nrfx_spim_t *spim = &dev_data->spim;
+ 
++	/* The caller masks the SPIM IRQ. Abort does not deliver completion.
++	 * Retire pending events before a new transaction can reuse its buffers. */
+ 	nrfx_spim_abort(spim);
++	nrfy_spim_int_disable(spim->p_reg, NRF_SPIM_INT_END_MASK | NRF_SPIM_INT_STARTED_MASK);
++	nrfy_spim_event_clear(spim->p_reg, NRF_SPIM_EVENT_END);
++	nrfy_spim_event_clear(spim->p_reg, NRF_SPIM_EVENT_STARTED);
++#if SPI_NRFX_HAS_RAM_BUF || SPI_NRFX_HAS_DMM_BUF
++	transfer_buf_abort(dev);
++#endif
+ }
+ 
+ static void init_sck_pin(const struct device *dev, uint16_t operation)

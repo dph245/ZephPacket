@@ -246,3 +246,49 @@ integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"
 ```
 
 Im unveränderten Archiv des ZInkCore-Pins zusätzlich `python3 zephcore/scripts/board_manifest.py check` und `python3 tests/run.py run` ausführen. Im 0A-Referenzverzeichnis beide [Basishashlisten](baseline/README.md#heltec-v3-transport-baselines) mit `sha256sum -c` prüfen. Der [Hardware-Abnahmeplan](phase2-zephyr/HARDWARE_REVIEW.md#geräteabnahme-für-rx-und-cad-only) beschreibt die ausschließlich später auszuführenden Geräteprüfungen.
+
+### Nachprüfung der drei nativen Reviewbefunde
+
+Der Vergleichsstand ist `83d5002e79e0bc48e3c3ed0baeafb2e88951fa66`. Für die alte und die korrigierte Revision je einen separat präparierten West-Baum bauen. `repo_83d5002` ist der archivierte alte Quellstand und `west_83d5002` dessen gepatchter West-Baum. `candidate` ist der neue Baum aus dem Abschnitt oben. Die Testfälle kompilieren unveränderte Funktionsdefinitionen aus dem jeweiligen Treiberstand mit synthetischen GPIO-/SPI-Endpunkten. Die CAD-Fälle kompilieren den jeweiligen Executor mit einer deterministischen Tickquelle.
+
+```bash
+for pair in 'lr1110 10000' 'spim 10000' 'cad 10000' 'cad 32768'; do
+  read -r test ticks <<<"$pair"
+  python3 integration/zephyr/tests/test_pinned_native.py "$west_83d5002" "$test" \
+    --repo "$repo_83d5002" --ticks "$ticks"
+  test "$?" -eq 1 || exit 1
+  python3 integration/zephyr/tests/test_pinned_native.py "$candidate" "$test" \
+    --ticks "$ticks" || exit 1
+done
+```
+
+| Fall | Assert gegen `83d5002` | Korrektur |
+| --- | --- | --- |
+| LR1110 | Nach dem regulären RX-Start ist DIO1 weiterhin deaktiviert. | Dauer-RX, Duty-Cycle-RX und begrenztes Folge-RX erhalten den ersten simulierten Empfangs-IRQ. IRQ-Clear-Fehler, fehlgeschlagene GPIO-Aktivierung und eine an der Aktivierungsgrenze aktive DIO-Leitung verhindern einen erfolgreichen Start. |
+| nRF-SPIM | Ohne Callback bleibt NSS aktiv. | NSS, Busbesitz, PM-Referenz und Completion werden auch bei gleichzeitig anstehendem END oder bereits abgearbeitetem Callback bereinigt. Danach läuft eine neue SPI-Transaktion mit dem SX126x-SetStandby-Befehl. |
+| CAD | Ein IRQ mit scheinbar ausreichendem Abstand auf Basis der unteren Tickgrenzen liefert einen erfolgreichen Befund. | Frühzeitige CLEAR-/BUSY-Wörter führen zu CAD_ERROR. Gültige positive und negative Befunde bleiben möglich. Dispatch begrenzt Vorbereitung, Verarbeitung und Veröffentlichung bei 10.000 und 32.768 Ticks/s. |
+
+Der vollständige Simulatorlauf bleibt bei 10.000 Ticks/s. Zusätzlich die native Suite bei 32.768 Ticks/s ausführen.
+
+```bash
+cd "$candidate"
+ZEPHYR_TOOLCHAIN_VARIANT=host west build -p always -b native_sim/native/64 \
+  -d sim-native-32768 "$repo/integration/zephyr/tests" -- -DZP_DUAL_PASSIVE=ON \
+  -DZP_DIAG_RING=ON -DCONFIG_SYS_CLOCK_TICKS_PER_SEC=32768
+timeout 45 sim-native-32768/zephyr/zephyr.exe '-test=hardware_cad::*'
+```
+
+In diesem Zusatzlauf bleiben die 14 älteren Simulatorfälle abgewählt. Ein explorativer Gesamtlauf bei 32.768 Ticks/s erreichte vier Fehler in älteren Tests mit exakten Mikrosekunden-Gleichheiten und brach anschließend ab. Zwei dieser Assertions wurden separat auf `83d5002` reproduziert. Das native CAD-Testset und die deterministischen nativen Treiberprüfungen decken den quantisierten Vertrag bei beiden Taktraten ab. Alle vier regulären Simulatorläufe werden unselektiert bei 10.000 Ticks/s ausgeführt.
+
+Nach den Pristine-Builds wurden alle 16 Companion-Varianten mit dem finalen CAD-Quellstand erneut gelinkt. Es gelten dieselben SDKs, Profile und Zeitstempel wie oben.
+
+```bash
+for board in m1 t1000 heltec-ble heltec-wifi; do
+  for profile in meshcore dual; do
+    ZP_DIAG_RING=0 cmake --build "$candidate/zp-$board-$profile" --parallel 3
+    ZP_DIAG_RING=1 cmake --build "$candidate/zp-$board-$profile-diag" --parallel 3
+  done
+done
+cd "$candidate"
+sha256sum -c "$repo/docs/phase2-zephyr/hardware-review-artifacts.sha256"
+```

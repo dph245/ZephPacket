@@ -1,14 +1,25 @@
 --- a/drivers/lora/native/common/lora_radio.c
 +++ b/drivers/lora/native/common/lora_radio.c
-@@ -10,6 +10,7 @@
+@@ -10,7 +10,9 @@
  #include <zephyr/kernel.h>
  #include <zephyr/sys/util.h>
  
 +#include <zephyr/zephpacket/cad.h>
  #include "lora_radio.h"
++#include "lora_radio_zc.h"
  
  #include <zephyr/logging/log.h>
-@@ -269,6 +270,10 @@
+ LOG_MODULE_REGISTER(lora_radio, CONFIG_LORA_LOG_LEVEL);
+@@ -201,7 +203,7 @@
+ 	k_mutex_lock(&data->lock, K_FOREVER);
+ 
+ 	/* Asleep with nothing in flight, the radio cannot be asked */
+-	if (data->op == LORA_RADIO_OP_NONE && ops->sleeps) {
++	if (!data->configured || (data->op == LORA_RADIO_OP_NONE && ops->sleeps)) {
+ 		goto unlock;
+ 	}
+ 
+@@ -269,6 +271,10 @@
  	const struct lora_radio_config *config = dev->config;
  	struct lora_radio_data *data = dev->data;
  
@@ -19,18 +30,134 @@
  	k_work_submit_to_queue(config->work_q != NULL ? config->work_q : &k_sys_work_q,
  			       &data->irq_work);
  }
-@@ -364,7 +369,7 @@
+@@ -296,7 +302,17 @@
+ 		goto unlock;
+ 	}
+ 
+-	ret = fn(dev, cfg);
++	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
++
++	if (zc->candidate_locked) {
++		ret = zp_hw_cad_recover(dev, &zc->ops->candidate_cad);
++	}
++	if (ret == 0) {
++		ret = fn(dev, cfg);
++		if (ret == 0) {
++			zc->candidate_locked = false;
++		}
++	}
+ 	/* A configuration that failed may have left the radio half set up */
+ 	data->configured = (ret >= 0);
+ 
+@@ -364,14 +380,14 @@
  			  uint8_t *data_buf, uint32_t data_len,
  			  struct k_poll_signal *async)
  {
 -	return lora_radio_tx_start(dev, data_buf, data_len, async, NULL);
-+	return -EPERM;
++	return zp_hw_refuse_tx();
  }
  
  int lora_radio_send(const struct device *dev,
+ 		    uint8_t *data_buf, uint32_t data_len)
+ {
+ 	/* The synchronous API bypasses the native asynchronous LBT path. */
+-	return -EPERM;
++	return zp_hw_refuse_tx();
+ 
+ 	struct lora_radio_waiter waiter = {0};
+ 	int ret;
+@@ -535,7 +551,7 @@
+ int lora_radio_test_cw(const struct device *dev, uint32_t frequency,
+ 		       int8_t tx_power, uint16_t duration)
+ {
+-	return -EPERM;
++	return zp_hw_refuse_tx();
+ 
+ 	const struct lora_radio_config *config = dev->config;
+ 	struct lora_radio_data *data = dev->data;
 --- a/drivers/lora/native/sx126x/sx126x.c
 +++ b/drivers/lora/native/sx126x/sx126x.c
-@@ -2262,13 +2262,10 @@
+@@ -1280,15 +1280,28 @@
+  * counts from SetRx regardless of preamble detection, so it would fire
+  * timeouts on a quiet channel.
+  */
++static int sx126x_candidate_rx_irq_arm(const struct device *dev)
++{
++	const struct sx126x_hal_config *cfg = dev->config;
++	int ret = gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_DISABLE);
++
++	if (ret == 0) {
++		ret = sx126x_clear_irq_status(dev, SX126X_IRQ_ALL);
++	}
++	if (ret < 0) {
++		return ret;
++	}
++	lora_radio_zc_rx_reset(dev);
++	return zp_hw_dio_arm(&cfg->dio1);
++}
++
+ static int sx126x_rx_start(const struct device *dev, uint32_t timeout_ms)
+ {
+-	int ret;
+-
+-	ret = sx126x_clear_irq_status(dev, SX126X_IRQ_ALL);
+-	if (ret < 0) {
+-		return ret;
+-	}
+-	lora_radio_zc_rx_reset(dev);
++	int ret = sx126x_candidate_rx_irq_arm(dev);
++
++	if (ret < 0) {
++		return ret;
++	}
+ 
+ 	ret = sx126x_set_rx(dev, timeout_ms);
+ 	if (ret < 0) {
+@@ -1308,13 +1321,11 @@
+ static int sx126x_rx_duty_cycle_start(const struct device *dev, uint32_t rx_us,
+ 				      uint32_t sleep_us)
+ {
+-	int ret;
+-
+-	ret = sx126x_clear_irq_status(dev, SX126X_IRQ_ALL);
+-	if (ret < 0) {
+-		return ret;
+-	}
+-	lora_radio_zc_rx_reset(dev);
++	int ret = sx126x_candidate_rx_irq_arm(dev);
++
++	if (ret < 0) {
++		return ret;
++	}
+ 
+ 	ret = sx126x_set_rx_duty_cycle(dev, rx_us, sleep_us);
+ 	if (ret < 0) {
+@@ -2155,6 +2166,24 @@
+  * nSym * Tsym + 32/BW radio-side, plus IRQ latency / work-queue margin.
+  * The old fixed 200 ms fit 2-symbol CAD everywhere but is exceeded by
+  * 4-symbol CAD on slow presets (SF12 @ 62.5 kHz = ~262 ms). */
++static uint8_t sx126x_cad_symb_code(uint8_t symb_nb);
++
++uint32_t sx126x_candidate_minimum_us(const struct device *dev)
++{
++	struct sx126x_data *data = dev->data;
++	const struct lora_modem_config *mc = &data->config;
++	const uint8_t requested = mc->cad.symbol_num ? mc->cad.symbol_num : 2;
++	uint32_t bw_hz;
++
++	if (bandwidth_to_hz(mc->bandwidth, &bw_hz) < 0 || !bw_hz ||
++	    mc->datarate < 5 || mc->datarate > 12) {
++		return 0;
++	}
++	const uint32_t symbols = 1U << sx126x_cad_symb_code(requested);
++
++	return (uint32_t)(((uint64_t)symbols << mc->datarate) * 1000000U / bw_hz);
++}
++
+ uint32_t sx126x_cad_timeout_ms(struct sx126x_data *data)
+ {
+ 	struct lora_modem_config *mc = &data->config;
+@@ -2262,13 +2291,10 @@
  		return ret;
  	}
  
@@ -180,7 +307,7 @@
  int sx126x_hal_write_cmd(const struct device *dev, uint8_t opcode,
  			 const uint8_t *data, size_t len)
  {
-@@ -150,17 +197,30 @@
+@@ -150,17 +197,32 @@
  	uint8_t hdr[1] = { opcode };
  	int ret;
  
@@ -191,9 +318,11 @@
 -
 +	if (opcode == SX126X_CMD_SET_TX || opcode == SX126X_CMD_SET_TX_CONTINUOUS_WAVE ||
 +	    opcode == SX126X_CMD_SET_TX_INFINITE_PREAMBLE ||
-+	    (opcode == SX126X_CMD_SET_CAD_PARAMS && (len != 7 || data[3] != 0)) ||
-+	    (opcode == SX126X_CMD_SET_CAD && !zp_hw_cad_command_allowed(dev))) {
-+		return -EPERM;
++	    (opcode == SX126X_CMD_SET_CAD_PARAMS && (len != 7 || data[3] != 0))) {
++		return zp_hw_refuse_tx();
++	}
++	if (opcode == SX126X_CMD_SET_CAD && !zp_hw_cad_command_allowed(dev)) {
++		return -ETIMEDOUT;
 +	}
 +
 +	ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
@@ -201,8 +330,8 @@
 +		return ret;
 +	}
 +
-+	if (opcode == SX126X_CMD_SET_CAD) {
-+		zp_hw_mark_trigger(dev);
++	if (opcode == SX126X_CMD_SET_CAD && !zp_hw_mark_trigger(dev)) {
++		return -ETIMEDOUT;
 +	}
  	ret = spi_transfer(&config->spi, hdr, sizeof(hdr), (uint8_t *)data, len, false);
  	if (ret < 0) {

@@ -4,7 +4,18 @@ Stand 7. Dezember 2026. **Der Offline-Adapter ist unabhängig nachgeprüft und f
 
 ## Phase 2 – Native SPI-/DIO-Anbindung
 
-Der Kandidat auf `codex/phase2-hardware-binding` nutzt die nativen SX1262- und LR1110-Treiber für RX und CAD-only. Native Konfiguration, CAD und RX-Rearm verwenden dieselbe Operationssperre. BUSY-/SPI-Wartezeiten, DIO-Erfassung und Weckung bei fehlender IRQ-Flanke sind im Kandidaten explizit. Die vorhandenen MeshCore-Kalibrierparameter und die RX-Übergabe bleiben erhalten. Die physische TX-Sperre ist an der Admission und in den Chip-HALs geschlossen. Die Diagnose erfasst Auftrags-ID, Token, Operation, Zeit, Ursache und Airtime. Statische Zähler sind in allen Kandidaten enthalten. Der 16-Ereignis-Ring ist optional und zählt Verluste getrennt. Es gab keinen Gerätezugriff, kein Flashen und keine HF-Aussendung. [ADR](docs/adr/0009-phase2-hardware-binding.md) · [Abnahmeplan](docs/phase2-zephyr/HARDWARE_REVIEW.md)
+Die Korrektur zu `83d5002` auf `codex/phase2-hardware-binding` steht zur unabhängigen Nachprüfung. LR1110 und SX1262 aktivieren den Empfangsinterrupt vor dem regulären RX-Start und Duty-Cycle-Rearm. Der isolierte nRF-SPIM-Patch räumt nach Timeout NSS, Callback-Evidenz und SPI-Busbesitz auf. Native CAD-Probes nutzen die konservative Startobergrenze, eine Entscheidungsfrist ab Dispatch, einen vollständigen DIO-/IRQ-Abschluss und eine Sperre bis zur nachgewiesenen Wiederherstellung. Direkte native TX-Ablehnungen sind im begrenzten Diagnosepfad sichtbar. Die physische LoRa-TX-Sperre bleibt geschlossen. [ADR](docs/adr/0009-phase2-hardware-binding.md) · [Hardwareabnahmeplan](docs/phase2-zephyr/HARDWARE_REVIEW.md)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Review-Reproduktionen | LR1110 RX, nRF-SPIM/NSS und CAD schlagen auf `83d5002` jeweils am erwarteten Assert an und bestehen auf der Korrektur. CAD ist bei 10.000 und 32.768 Ticks/s geprüft. |
+| ZephPacket-Host | Release 7/7 und ASan/UBSan 7/7 CTest mit `-Werror`. Separater Bibliotheksbuild bestanden. Kein CTest übersprungen. LeakSanitizer deaktiviert. |
+| Zephyr-Simulator | 21/21 je Lauf bei 10.000 Ticks/s in MeshCore-only und Dual, regulär und mit ASan/UBSan. Bei 32.768 Ticks/s zusätzlich 7/7 native CAD-Fälle. Für diesen Zusatzlauf sind 14 ältere Fälle abgewählt. |
+| MeshCore-Regression | 47 Manifeste ohne Fehler, 268/268 originale ZInkCore-Hostfälle, 270/270 mit RX-Replay sowie 12/12 gespeicherte 0A-Image-Hashes. |
+| Companion-Builds | 16/16 Varianten für M1, T1000-E, Heltec BLE und Heltec Wi-Fi, beide Profile und beide Ring-Modi. Linker-, Kontakt-, Kconfig- und Image-Vergleich dokumentiert. [Ressourcen](docs/RESOURCE_BUDGET.md#nachprüfung-des-nativen-kandidaten-gegen-83d5002) |
+| Gerätegrenze | Die RX-/CAD-only-Abnahme bleibt zurückgestellt. Es gab keinen Gerätezugriff, kein Flashen und keine HF-Aussendung. |
+
+`AGENTS.md` hält die nativen Zeit- und Zustandsverträge, die RX-Reihenfolge, den SPIM-Abschluss und die Diagnose direkter Ablehnungen fest. [Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-der-drei-nativen-reviewbefunde)
 
 ## Phase 2 – Nachprüfung der Offline-Adapter
 

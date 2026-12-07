@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Compile selected pinned driver functions with deterministic host peripherals."""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+def definition(source, name, optional=False):
+    """Preserve the complete definition and fail on an unexpected source shape."""
+    pattern = rf"^(?:static )?(?:[a-z_]+ )?{name}\b[^;{{]*\{{.*?^\}}"
+    match = re.search(pattern, source, re.MULTILINE | re.DOTALL)
+    if match is None:
+        if optional:
+            return ""
+        raise ValueError(f"Definition missing: {name}")
+    return match[0] + (";" if name.startswith("struct ") else "") + "\n"
+
+
+def unit(path, names):
+    source = path.read_text()
+    return "".join(definition(source, name.rstrip("?"), name.endswith("?")) for name in names)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("west", type=Path, help="Patched, built scratch West tree")
+    parser.add_argument("case", choices=["lr1110", "spim", "cad"])
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3])
+    parser.add_argument("--ticks", type=int, choices=[10000, 32768], default=10000)
+    args = parser.parse_args()
+    fixture_dir = Path(__file__).parent / "pinned"
+    fixture = (fixture_dir / f"{args.case}.c").read_text()
+    radio = args.repo / "integration/zephyr/hardware"
+    zephyr = args.west / "zephyr"
+
+    if args.case == "lr1110":
+        source = unit(zephyr / "drivers/lora/lr11xx/lr11xx_lora.c", [
+            "lr11xx_stop", "lr11xx_zc_irq_clear", "lr11xx_candidate_disarm?",
+            "lr11xx_candidate_fence", "lr11xx_candidate_read_irq?",
+            "lr11xx_candidate_verify_standby?", "lr11xx_rx_enter_standby",
+            "lr11xx_rx_irq_arm?", "lr11xx_rx_start", "lr11xx_rx_duty_cycle_start",
+            "lr11xx_zc_cad_rx_arm",
+        ])
+        source = unit(radio / "cad.c", ["zp_hw_dio_arm?"]) + source
+    elif args.case == "spim":
+        source = unit(zephyr / "drivers/spi/spi_nrfx_spim_common.c",
+                      ["spi_nrfx_spim_common_transfer_stop"])
+        source += unit(zephyr / "drivers/spi/spi_nrfx_spim.c", [
+            "struct driver_data", "transfer_end", "transfer_start", "spim_wake_handler",
+            "spim_evt_handler", "transceive",
+        ])
+    else:
+        header = (radio / "cad.h").read_text()
+        source = re.sub(r"^#include .*\n", "", header, flags=re.MULTILINE)
+        source += re.sub(r"^#include .*\n", "", (radio / "cad.c").read_text(), flags=re.MULTILINE)
+        fixture = f"#define FIXED {int('minimum_us' in header)}\n" + fixture
+
+    with tempfile.TemporaryDirectory(prefix="zp-native-contract-") as directory:
+        test = Path(directory) / "test.c"
+        executable = test.with_suffix("")
+        test.write_text(fixture.replace("/* DRIVER SOURCE */", source))
+        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-Wno-unused-parameter", "-Wno-unused-function", "-Wno-unused-variable",
+                        "-I", str(fixture_dir.parent.parent), f"-DCONFIG_SYS_CLOCK_TICKS_PER_SEC={args.ticks}",
+                        str(test), "-o", str(executable)], check=True)
+        return subprocess.run([executable], check=False).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -17,9 +17,17 @@
  	/* Optional. Start a CAD that transmits buf by itself on a clear channel
  	 * and falls back to standby on a busy one; -ENOTSUP, before touching the
  	 * chip, when this transmit does not fit and the CAD runs alone. */
+@@ -108,6 +109,7 @@
+ 	/* The CAD in flight is the calibration probe, which stays in RX on a
+ 	 * positive verdict; cad_rx_state then records what resolved it. */
+ 	bool cad_exit_rx;
++	bool candidate_locked;
+ 	atomic_t cad_rx_state;
+ 	atomic_t cad_rx_signal;
+ 	int8_t cad_peak_offset;
 --- a/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
 +++ b/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
-@@ -323,124 +323,48 @@
+@@ -323,135 +323,61 @@
  
  /* -- CAD -- */
  
@@ -34,7 +42,7 @@
 -		      uint32_t tx_len)
 +/* The native operation lock stays held through the bounded IRQ wait.
 + * The GPIO callback publishes only the capture and wakes this executor. */
-+static int zc_cad_run(const struct device *dev, uint32_t timeout_ms)
++static int zc_cad_run(const struct device *dev, uint32_t budget_us, uint64_t dispatch_us)
  {
  	struct lora_radio_data *common = dev->data;
  	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
@@ -47,8 +55,9 @@
 +	int ret = zc_leave_rx(dev);
 +
  	if (ret < 0) {
-+		common->configured = false;
 +		zp_hw_io_error(ret, false);
++		zc->candidate_locked = zp_hw_cad_recover(dev, &ops->candidate_cad) < 0;
++		common->configured = !zc->candidate_locked;
  		return ret;
  	}
  
@@ -63,9 +72,10 @@
 -		ret = ops->cad_start(dev);
 -	}
 -	if (ret < 0) {
-+	ret = zp_hw_cad_run(dev, &ops->candidate_cad, timeout_ms, &locked);
++	ret = zp_hw_cad_run(dev, &ops->candidate_cad, budget_us, dispatch_us, &locked);
 +	if (locked) {
 +		common->configured = false;
++		zc->candidate_locked = true;
  		return ret;
  	}
  
@@ -156,6 +166,7 @@
 +		if (ops->cad_rx_arm(dev) < 0) {
 +			atomic_set(&zc->cad_rx_state, LORA_RADIO_ZC_CAD_RX_IDLE);
 +			common->configured = false;
++			zc->candidate_locked = true;
 +			return -EIO;
 +		}
 +		common->op = zc->rx_resume;
@@ -172,28 +183,45 @@
  }
  
  /* Blocking CAD; *in_rx says the probe left the radio in the reception */
-@@ -451,6 +375,10 @@
+-static int zc_cad(const struct device *dev, k_timeout_t timeout, bool *in_rx)
++static int zc_cad(const struct device *dev, uint32_t budget_us, bool *in_rx)
+ {
+ 	struct lora_radio_data *common = dev->data;
+ 	bool was_rx;
  	int ret;
  
  	*in_rx = false;
-+	if (timeout.ticks <= 0 ||
-+	    timeout.ticks > k_ms_to_ticks_floor64(UINT32_MAX / 1000U)) {
-+		return -EINVAL;
-+	}
- 
+-
  	k_mutex_lock(&common->lock, K_FOREVER);
  
-@@ -464,7 +392,8 @@
+ 	if (!common->configured) {
+@@ -459,12 +385,14 @@
+ 		goto unlock;
+ 	}
+ 
++	const uint64_t dispatch_us = k_ticks_to_us_floor64(k_uptime_ticks());
++
+ 	ret = zc_claim(dev, LORA_RADIO_OP_CAD, &was_rx);
+ 	if (ret < 0) {
  		goto unlock;
  	}
  
 -	ret = zc_cad_run(dev, timeout, NULL, 0);
-+	const uint32_t timeout_ms = k_ticks_to_ms_ceil32(timeout.ticks);
-+	ret = zc_cad_run(dev, timeout_ms);
++	ret = zc_cad_run(dev, budget_us, dispatch_us);
  
  	if (common->op == LORA_RADIO_OP_CAD) {
  		/* Back to rest: the caller re-enters its reception */
-@@ -487,72 +416,42 @@
+@@ -482,77 +410,51 @@
+ {
+ 	bool in_rx;
+ 
+-	return zc_cad(dev, timeout, &in_rx);
++	if (timeout.ticks <= 0 || timeout.ticks > k_us_to_ticks_floor64(UINT32_MAX)) {
++		return -EINVAL;
++	}
++
++	return zc_cad(dev, k_ticks_to_us_floor32(timeout.ticks), &in_rx);
+ }
  
  int lora_radio_zc_cad_async(const struct device *dev, lora_cad_cb cb, void *user_data)
  {
@@ -276,20 +304,20 @@
  	zc->cad_probe_peak = (uint8_t)peak;
  	zc->cad_exit_rx = true;
  	atomic_set(&zc->cad_rx_state, LORA_RADIO_ZC_CAD_RX_IDLE);
- 	ret = zc_cad(dev, K_MSEC(ops->cad_timeout_ms(dev)), &in_rx);
+-	ret = zc_cad(dev, K_MSEC(ops->cad_timeout_ms(dev)), &in_rx);
++	ret = zc_cad(dev, ops->cad_timeout_ms(dev) * 1000U, &in_rx);
  	zc->cad_exit_rx = false;
  	zc->cad_probe_peak = 0;
 +	k_mutex_unlock(&common->lock);
  
  	if (ret > 0 && !in_rx) {
  		/* No reception to stay in: the radio went to rest, so there is
-@@ -592,104 +491,8 @@
+@@ -592,104 +494,8 @@
  int lora_radio_zc_send_async(const struct device *dev, uint8_t *data_buf, uint32_t data_len,
  			     struct k_poll_signal *async)
  {
 -	/* Keep this fence below all app entry points, before CAD may arm TX. */
-+	/* No path may arm CAD-to-TX in the candidate. */
- 	return -EPERM;
+-	return -EPERM;
 -
 -	struct lora_radio_data *common = dev->data;
 -	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
@@ -386,27 +414,26 @@
 -unlock:
 -	k_mutex_unlock(&common->lock);
 -	return ret;
++	/* No path may arm CAD-to-TX in the candidate. */
++	return zp_hw_refuse_tx();
  }
  
  /* -- Receive -- */
 --- a/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
 +++ b/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
-@@ -47,6 +47,58 @@
+@@ -47,6 +47,68 @@
  	return data->config.cad.mode == LORA_CAD_MODE_LBT;
  }
  
 +int sx126x_candidate_status(const struct device *dev, uint8_t *status);
 +int sx126x_candidate_irq(const struct device *dev, uint32_t *irq);
 +
-+static int sx126x_candidate_snapshot(const struct device *dev, uint32_t *irq)
++uint32_t sx126x_candidate_minimum_us(const struct device *dev);
++
++static int sx126x_candidate_verify_standby(const struct device *dev)
 +{
 +	uint8_t status;
-+	int ret = sx126x_candidate_irq(dev, irq);
-+
-+	if (ret < 0) {
-+		return ret;
-+	}
-+	ret = sx126x_candidate_status(dev, &status);
++	int ret = sx126x_candidate_status(dev, &status);
 +	if (ret < 0) {
 +		return ret;
 +	}
@@ -415,14 +442,27 @@
 +	return ((status >> 4) & 7U) == 2U && (command == 2U || command == 6U) ? 0 : -EIO;
 +}
 +
++static int sx126x_candidate_read_irq(const struct device *dev, uint32_t *irq, bool *standby)
++{
++	int ret = sx126x_candidate_irq(dev, irq);
++
++	if (ret == 0) {
++		*standby = sx126x_candidate_verify_standby(dev) == 0;
++	}
++	return ret;
++}
++
++static int sx126x_candidate_disarm(const struct device *dev)
++{
++	const struct sx126x_hal_config *cfg = dev->config;
++
++	return gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_DISABLE);
++}
++
 +static int sx126x_candidate_fence(const struct device *dev)
 +{
 +	const struct sx126x_hal_config *cfg = dev->config;
-+	int ret = gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_DISABLE);
-+
-+	if (ret == 0) {
-+		ret = sx126x_zc_irq_clear(dev, 0x03ff);
-+	}
++	int ret = sx126x_zc_irq_clear(dev, 0x03ff);
 +	if (ret == 0 && gpio_pin_get_dt(&cfg->dio1) != 0) {
 +		ret = -EIO;
 +	}
@@ -434,15 +474,15 @@
 +	int ret = sx126x_cad_start(dev);
 +
 +	if (ret == 0) {
-+		ret = sx126x_candidate_fence(dev);
++		ret = sx126x_candidate_disarm(dev);
 +	}
-+	return ret;
++	return ret < 0 ? ret : sx126x_candidate_fence(dev);
 +}
 +
 +static int sx126x_candidate_trigger(const struct device *dev)
 +{
 +	const struct sx126x_hal_config *cfg = dev->config;
-+	int ret = gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_EDGE_RISING);
++	int ret = zp_hw_dio_arm(&cfg->dio1);
 +
 +	return ret < 0 ? ret : sx126x_hal_write_cmd(dev, SX126X_CMD_SET_CAD, NULL, 0);
 +}
@@ -450,19 +490,19 @@
  static int sx126x_zc_cad_stop(const struct device *dev)
  {
  	return sx126x_set_standby(dev, SX126X_STANDBY_RC);
-@@ -62,7 +114,10 @@
+@@ -62,7 +124,10 @@
  	uint8_t rxbuf[3];
  
  	sys_put_be24(tmo, rxbuf);
 -	return sx126x_hal_write_cmd(dev, SX126X_CMD_SET_RX, rxbuf, 3);
 +	const struct sx126x_hal_config *cfg = dev->config;
-+	int ret = gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_EDGE_RISING);
++	int ret = zp_hw_dio_arm(&cfg->dio1);
 +
 +	return ret < 0 ? ret : sx126x_hal_write_cmd(dev, SX126X_CMD_SET_RX, rxbuf, 3);
  }
  
  static uint32_t sx126x_zc_cad_timeout_ms(const struct device *dev)
-@@ -97,7 +152,15 @@
+@@ -97,7 +162,18 @@
  	.irq_peek = sx126x_zc_irq_peek,
  	.irq_clear = sx126x_zc_irq_clear,
  	.lbt = sx126x_zc_lbt,
@@ -470,8 +510,11 @@
 +	.candidate_cad = {
 +		.prepare = sx126x_candidate_prepare,
 +		.trigger = sx126x_candidate_trigger,
-+		.snapshot = sx126x_candidate_snapshot,
-+		.stop = sx126x_zc_cad_stop,
++		.read_irq = sx126x_candidate_read_irq,
++		.standby = sx126x_zc_cad_stop,
++		.verify_standby = sx126x_candidate_verify_standby,
++		.minimum_us = sx126x_candidate_minimum_us,
++		.disarm = sx126x_candidate_disarm,
 +		.fence = sx126x_candidate_fence,
 +		.done = SX126X_IRQ_CAD_DONE,
 +		.detected = SX126X_IRQ_CAD_ACTIVITY_DETECTED,
@@ -489,7 +532,130 @@
  #include <zephyr/kernel.h>
  #include <zephyr/logging/log.h>
  #include <string.h>
-@@ -1218,11 +1219,8 @@
+@@ -418,9 +419,10 @@
+ 	struct lr11xx_data *data = dev->data;
+ 
+ 	ARG_UNUSED(op);
+-	data->in_standby = true;
+-	return lr11xx_status(lr11xx_system_set_standby(&data->hal_ctx,
+-						       LR11XX_SYSTEM_STANDBY_CFG_RC));
++	int ret = lr11xx_status(lr11xx_system_set_standby(&data->hal_ctx,
++							 LR11XX_SYSTEM_STANDBY_CFG_RC));
++	data->in_standby = ret == 0;
++	return ret;
+ }
+ 
+ /* Read and clear the interrupts. Always clear ALL: the LR1110 raises CMD_ERROR
+@@ -584,25 +586,36 @@
+  * already (after a packet the loop falls back to STDBY_RC): free on the
+  * per-packet path, and the remedy UM §7.2.6 prescribes where a duty cycle may
+  * still run. A chip that rejects it will not take a reception either. */
+-static int lr11xx_rx_enter_standby(struct lr11xx_data *data)
+-{
+-	lr11xx_system_stat1_t s1 = { 0 };
++static int lr11xx_candidate_disarm(const struct device *dev);
++static int lr11xx_candidate_fence(const struct device *dev);
++static int lr11xx_candidate_verify_standby(const struct device *dev);
++
++static int lr11xx_rx_enter_standby(const struct device *dev)
++{
++	struct lr11xx_data *data = dev->data;
+ 
+ 	if (data->in_standby) {
+ 		return 0;
+ 	}
+ 
+-	lr11xx_system_set_standby(&data->hal_ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
+-	data->in_standby = true;
+-
+-	/* Safe to poll: the standby ended any live cycle */
+-	if (lr11xx_system_get_status(&data->hal_ctx, &s1, NULL, NULL) == LR11XX_STATUS_OK &&
+-	    s1.command_status != LR11XX_SYSTEM_CMD_STATUS_OK &&
+-	    s1.command_status != LR11XX_SYSTEM_CMD_STATUS_DATA) {
+-		LOG_WRN("standby rejected (cmd=%d) before RX entry", (int)s1.command_status);
+-		return -EIO;
+-	}
+-	return 0;
++	int ret = lr11xx_stop(dev, LORA_RADIO_OP_RX);
++
++	return ret < 0 ? ret : lr11xx_candidate_verify_standby(dev);
++}
++
++static int lr11xx_rx_irq_arm(const struct device *dev)
++{
++	struct lr11xx_data *data = dev->data;
++	int ret = lr11xx_candidate_disarm(dev);
++
++	if (ret == 0) {
++		ret = lr11xx_candidate_fence(dev);
++	}
++	if (ret < 0) {
++		return ret;
++	}
++	lora_radio_zc_rx_reset(dev);
++	return zp_hw_dio_arm(&data->hal_ctx.dio1);
+ }
+ 
+ /* Listen for timeout_ms, continuous when 0. Continuous RX is checked, as no
+@@ -619,13 +632,15 @@
+ 	lr11xx_system_stat2_t s2 = { 0 };
+ 	int ret;
+ 
+-	ret = lr11xx_rx_enter_standby(data);
++	ret = lr11xx_rx_enter_standby(dev);
+ 	if (ret < 0) {
+ 		return ret;
+ 	}
+ 
+-	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
+-	lora_radio_zc_rx_reset(dev);
++	ret = lr11xx_rx_irq_arm(dev);
++	if (ret < 0) {
++		return ret;
++	}
+ 
+ 	ret = lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(ctx, steps));
+ 	data->in_standby = false;
+@@ -636,10 +651,17 @@
+ 	if (lr11xx_system_get_status(ctx, NULL, &s2, NULL) == LR11XX_STATUS_OK &&
+ 	    s2.chip_mode != LR11XX_SYSTEM_CHIP_MODE_RX) {
+ 		LOG_WRN("RX entry: chip is in mode %d, not RX — full re-entry", (int)s2.chip_mode);
+-		lr11xx_system_set_standby(ctx, LR11XX_SYSTEM_STANDBY_CFG_RC);
++		ret = lr11xx_rx_enter_standby(dev);
++		if (ret < 0) {
++			return ret;
++		}
+ 		lr11xx_apply_modem_config(data, cfg, false);
+-		lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
++		ret = lr11xx_rx_irq_arm(dev);
++		if (ret < 0) {
++			return ret;
++		}
+ 		ret = lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(ctx, steps));
++		data->in_standby = false;
+ 	}
+ 
+ 	return ret;
+@@ -663,13 +685,15 @@
+ 	rx_steps = CLAMP(rx_steps, 1U, 0x00FFFFFFU);
+ 	slp_steps = CLAMP(slp_steps, 1U, 0x00FFFFFFU);
+ 
+-	ret = lr11xx_rx_enter_standby(data);
++	ret = lr11xx_rx_enter_standby(dev);
+ 	if (ret < 0) {
+ 		return ret;
+ 	}
+ 
+-	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
+-	lora_radio_zc_rx_reset(dev);
++	ret = lr11xx_rx_irq_arm(dev);
++	if (ret < 0) {
++		return ret;
++	}
+ 
+ 	ret = lr11xx_status(lr11xx_radio_set_rx_duty_cycle_with_timings_in_rtc_step(
+ 		ctx, rx_steps, slp_steps, LR11XX_RADIO_RX_DUTY_CYCLE_MODE_RX));
+@@ -1218,11 +1242,8 @@
  		return -EIO;
  	}
  
@@ -502,26 +668,30 @@
  }
  
  /* ── Chip ops for the operation layer ───────────────────────────────── */
-@@ -1247,6 +1245,59 @@
+@@ -1247,6 +1268,89 @@
  		&data->hal_ctx, mask | LR11XX_SYSTEM_IRQ_CMD_ERROR));
  }
  
++static int lr11xx_candidate_disarm(const struct device *dev)
++{
++	struct lr11xx_data *data = dev->data;
++	const struct gpio_dt_spec *dio = &data->hal_ctx.dio1;
++
++	return gpio_pin_interrupt_configure_dt(dio, GPIO_INT_DISABLE);
++}
++
 +static int lr11xx_candidate_fence(const struct device *dev)
 +{
 +	struct lr11xx_data *data = dev->data;
 +	const struct gpio_dt_spec *dio = &data->hal_ctx.dio1;
-+	int ret = gpio_pin_interrupt_configure_dt(dio, GPIO_INT_DISABLE);
-+
-+	if (ret == 0) {
-+		ret = lr11xx_zc_irq_clear(dev, LR11XX_SYSTEM_IRQ_ALL_MASK);
-+	}
++	int ret = lr11xx_zc_irq_clear(dev, LR11XX_SYSTEM_IRQ_ALL_MASK);
 +	if (ret == 0 && gpio_pin_get_dt(dio) != 0) {
 +		ret = -EIO;
 +	}
 +	return ret;
 +}
 +
-+static int lr11xx_candidate_snapshot(const struct device *dev, uint32_t *irq)
++static int lr11xx_candidate_read_irq(const struct device *dev, uint32_t *irq, bool *standby)
 +{
 +	struct lr11xx_data *data = dev->data;
 +	uint8_t status[6];
@@ -532,25 +702,51 @@
 +		return -EIO;
 +	}
 +	const unsigned int command = (status[0] >> 1) & 3U;
-+	if ((status[1] & 0xfe) != 2U || (command != 2U && command != 3U)) {
++	/* A reset or invalid command status invalidates this IRQ word. */
++	if ((status[1] & 0xf0) != 0U || (command != 2U && command != 3U)) {
 +		return -EIO;
 +	}
-+	data->in_standby = true;
++	data->in_standby = *standby = (status[1] & 0x0e) == 2U;
 +	*irq = sys_get_be32(&status[2]);
 +	return 0;
++}
++
++static int lr11xx_candidate_verify_standby(const struct device *dev)
++{
++	uint32_t irq;
++	bool standby = false;
++	int ret = lr11xx_candidate_read_irq(dev, &irq, &standby);
++
++	return ret == 0 && standby ? 0 : -EIO;
++}
++
++static uint32_t lr11xx_candidate_minimum_us(const struct device *dev)
++{
++	struct lr11xx_data *data = dev->data;
++	const struct lora_modem_config *mc = &data->modem_cfg;
++	const uint32_t symbols = mc->cad.symbol_num ? mc->cad.symbol_num : 2;
++	const uint32_t bw_hz = (uint32_t)(bw_enum_to_khz(mc->bandwidth) * 1000.0f);
++
++	if (!bw_hz || mc->datarate < 5 || mc->datarate > 12) {
++		return 0;
++	}
++	return (uint32_t)(((uint64_t)symbols << mc->datarate) * 1000000U / bw_hz);
 +}
 +
 +static int lr11xx_candidate_prepare(const struct device *dev)
 +{
 +	int ret = lr11xx_cad_start(dev);
 +
++	if (ret == 0) {
++		ret = lr11xx_candidate_disarm(dev);
++	}
 +	return ret < 0 ? ret : lr11xx_candidate_fence(dev);
 +}
 +
 +static int lr11xx_candidate_trigger(const struct device *dev)
 +{
 +	struct lr11xx_data *data = dev->data;
-+	int ret = gpio_pin_interrupt_configure_dt(&data->hal_ctx.dio1, GPIO_INT_EDGE_RISING);
++	int ret = zp_hw_dio_arm(&data->hal_ctx.dio1);
 +
 +	if (ret < 0) {
 +		return ret;
@@ -562,18 +758,19 @@
  static bool lr11xx_zc_lbt(const struct device *dev)
  {
  	struct lr11xx_data *data = dev->data;
-@@ -1261,7 +1312,9 @@
+@@ -1260,6 +1364,11 @@
+ {
  	struct lr11xx_data *data = dev->data;
  
- 	data->in_standby = false;
--	return lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(
-+	int ret = gpio_pin_interrupt_configure_dt(&data->hal_ctx.dio1, GPIO_INT_EDGE_RISING);
++	int ret = lr11xx_rx_irq_arm(dev);
 +
-+	return ret < 0 ? ret : lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(
++	if (ret < 0) {
++		return ret;
++	}
+ 	data->in_standby = false;
+ 	return lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(
  		&data->hal_ctx, lr11xx_cad_rx_timeout_steps(data)));
- }
- 
-@@ -1326,7 +1379,15 @@
+@@ -1326,7 +1435,18 @@
  	.irq_peek = lr11xx_zc_irq_peek,
  	.irq_clear = lr11xx_zc_irq_clear,
  	.lbt = lr11xx_zc_lbt,
@@ -581,8 +778,11 @@
 +	.candidate_cad = {
 +		.prepare = lr11xx_candidate_prepare,
 +		.trigger = lr11xx_candidate_trigger,
-+		.snapshot = lr11xx_candidate_snapshot,
-+		.stop = lr11xx_zc_cad_stop,
++		.read_irq = lr11xx_candidate_read_irq,
++		.standby = lr11xx_zc_cad_stop,
++		.verify_standby = lr11xx_candidate_verify_standby,
++		.minimum_us = lr11xx_candidate_minimum_us,
++		.disarm = lr11xx_candidate_disarm,
 +		.fence = lr11xx_candidate_fence,
 +		.done = LR11XX_SYSTEM_IRQ_CAD_DONE,
 +		.detected = LR11XX_SYSTEM_IRQ_CAD_DETECTED,
@@ -665,7 +865,7 @@
  	return LR11XX_HAL_STATUS_OK;
  }
  
-@@ -178,13 +171,19 @@
+@@ -178,13 +171,22 @@
  	int ret;
  
  	/* Track opcode for BUSY timeout diagnostics */
@@ -679,8 +879,11 @@
 +	/* Block SetTx, AutoTxRx, CW, infinite preamble and non-standby CAD exits. */
 +	if (opcode == 0x020a || opcode == 0x020c || opcode == 0x0219 || opcode == 0x021a ||
 +	    opcode == 0x0231 ||
-+	    (opcode == 0x020d && (command_length != 9 || command[5] != 0)) ||
-+	    (opcode == 0x0218 && !zp_hw_cad_command_allowed(NULL))) {
++	    (opcode == 0x020d && (command_length != 9 || command[5] != 0))) {
++		zp_hw_refuse_tx();
++		return LR11XX_HAL_STATUS_ERROR;
++	}
++	if (opcode == 0x0218 && !zp_hw_cad_command_allowed(NULL)) {
 +		return LR11XX_HAL_STATUS_ERROR;
 +	}
  
@@ -690,7 +893,7 @@
  		return LR11XX_HAL_STATUS_ERROR;
  	}
  
-@@ -197,13 +196,26 @@
+@@ -197,13 +199,26 @@
  		.count = (data_length > 0) ? 2 : 1,
  	};
  
@@ -699,8 +902,8 @@
 -	gpio_pin_set_dt(&ctx->nss, 0);
 -
 -	if (ret < 0) {
-+	if (opcode == 0x0218) {
-+		zp_hw_mark_trigger(NULL);
++	if (opcode == 0x0218 && !zp_hw_mark_trigger(NULL)) {
++		return LR11XX_HAL_STATUS_ERROR;
 +	}
 +	ret = gpio_pin_set_dt(&ctx->nss, 1);
 +	if (ret == 0) {
@@ -722,7 +925,7 @@
  	}
  
  	/* SetSleep opcode 0x011B — chip won't drive BUSY; track state and wait for entry */
-@@ -233,10 +245,8 @@
+@@ -233,10 +248,8 @@
  	int ret;
  
  	/* Track opcode for BUSY timeout diagnostics */
@@ -735,7 +938,7 @@
  
  	/* Crypto engine restore (opcode 0x050B) requires delay before issuing command */
  	if (command_length >= 2 && command[0] == 0x05 && command[1] == 0x0B) {
-@@ -244,7 +254,7 @@
+@@ -244,7 +257,7 @@
  	}
  
  	if (check_device_ready(ctx) != LR11XX_HAL_STATUS_OK) {
@@ -744,7 +947,7 @@
  		return LR11XX_HAL_STATUS_ERROR;
  	}
  
-@@ -322,7 +332,8 @@
+@@ -322,7 +335,8 @@
  		gpio_pin_set_dt(&ctx->nss, 0);
  
  		if (ret < 0) {
@@ -754,7 +957,7 @@
  			return LR11XX_HAL_STATUS_ERROR;
  		}
  
-@@ -335,8 +346,13 @@
+@@ -335,8 +349,13 @@
  	 * that is exactly the previous behaviour, so no existing caller regresses on
  	 * a read whose status is legitimately something else. */
  	LOG_WRN("read op=0x%04x: stat1=0x%02x (cmd_status=%u, want CMD_DATA) after %d attempts",
@@ -770,7 +973,7 @@
  	return LR11XX_HAL_STATUS_OK;
  }
  
-@@ -353,11 +369,17 @@
+@@ -353,11 +372,17 @@
  	const struct spi_buf rx_buf = { .buf = data, .len = data_length };
  	const struct spi_buf_set rx = { .buffers = &rx_buf, .count = 1 };
  
