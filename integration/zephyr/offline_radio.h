@@ -13,7 +13,8 @@ extern "C" {
 /* One chip per candidate. Called only by its existing MeshCore executor. */
 bool zp_offline_claim(const void *radio);
 bool zp_offline_submit(const void *radio, const uint8_t *frame, size_t length);
-bool zp_offline_mesh_rx(const uint8_t *frame, size_t length, bool phy_verified);
+size_t zp_offline_mesh_rx(const uint8_t *frame, size_t length, bool phy_verified,
+                          uint8_t *dst, size_t capacity);
 
 #ifdef __cplusplus
 }

@@ -2,7 +2,23 @@
 
 Stand 7. Dezember 2026. **Phase 2 ist hostseitig freigegeben.** Das Ergebnis der vierten unabhängigen Review bezieht sich auf `da3a5cb34761ee5ed8936d41e07a0ca74340dd7d`. `main` wurde per Fast-forward auf diesen Commit gesetzt. Der annotierte Tag `phase2-host-reviewed` und der erhaltene Review-Branch `codex/phase2-radio-review` verweisen auf denselben Commit.
 
+## Phase 2 – Nachprüfung der passiven MeshCore-RX-Integration
+
+Die unabhängige Review zu `f71cfa0950cd61883e2b7c0e63fb6513820384af` stellte die passive Etappe wegen eines P2 zurück. Der generische MeshCore-CONTROL-Frame `2e 00 a0 01` wurde vor dem Dispatcher verworfen. Die Korrektur auf `codex/phase2-zephyr-integration` steht zur unabhängigen Nachprüfung. Die physische LoRa-TX-Sperre bleibt geschlossen. [Ursache und Wiregrenze](docs/adr/0007-phase2-meshcore-rx.md)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| MeshCore-Baseline und RX-Replay | 268/268 originale ZInkCore-Hostfälle, 47/47 Manifeste und 12/12 gespeicherte 0A-Image-Hashes. Zusätzlich 270/270 Fälle im erweiterten Hostlauf. Der unmodifizierte Dispatcher und Mesh-Kern erhielten je Replay 289 MeshCore-Frames bytegleich und genau einmal. Die geprüften CONTROL- und RAW-Callback-Payloads stimmen überein. |
+| ZephPacket-Host | 6/6 CTest in Release sowie 6/6 mit ASan/UBSan. Kein CTest übersprungen. LeakSanitizer deaktiviert. Separater Bibliotheksbuild bestanden. 33 MeshCore-TX-Vektoren stimmen im Hostmodell in Bytes und Zeitpunkten überein. |
+| Zephyr-Simulator | 6/6 je Profil ohne Überspringung. Das unveränderte IRQ-/Stopp-Testset und der erweiterte RX-Übergabetest liefen auf `native_sim/native/64`. |
+| Companion-Targets | Acht Pristine-Builds für Heltec V3 BLE und Wi-Fi, M1 und T1000-E, jeweils MeshCore-only und Dual. Statische Ressourcen und Transport-/Kontaktvergleich siehe [Ressourcenbudget](docs/RESOURCE_BUDGET.md#meshcore-rx-nachprüfung). |
+| Offline-Adapter | Separater Worktree auf `codex/phase2-active-adapters`, Startcommit `d2038b5`. SX1262- und LR1110-IRQ-Wortauswertung besteht 22 synthetische Prüffälle im Hosttest mit ASan/UBSan. SPI/DIO-Anbindung, aktive Geräteintegration und Qualifikation stehen aus. Zusammenführung erst nach unabhängiger Freigabe der passiven Korrektur. |
+
+Linux x86_64 mit GCC 14.2.0, Python 3.13.5, CMake 3.31.6, Ninja 1.12.1 und West 1.5.0. Firmware-Builds mit Zephyr SDK 1.0.1 und Arm-/Xtensa-GCC 14.3.0 im isolierten West-Arbeitsbereich auf ZInkCore `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` und Zephyr `add26c03d61f469481fefca6256da82a3aff831a`. Die Geräte-, HF- und Anwenderabnahme bleibt offen. [Reproduktion](docs/TEST_STRATEGY.md#nachprüfung-der-meshcore-rx-kompatibilität)
+
 ## Phase 2 – Isolierter Zephyr-Reviewstand
+
+Historischer Build- und Teststand zu `f71cfa0` vor der P2-Korrektur.
 
 `codex/phase2-zephyr-integration` enthält den Offline-Kandidaten auf dem ZInkCore-Pin `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` und Zephyr `add26c03d61f469481fefca6256da82a3aff831a`. Der freigegebene Kern ist unverändert. Reguläre MeshCore-Sendewünsche und `cad.ceiling` erreichen dieselbe gesperrte Admission. Die gepatchten nativen Treibereinstiege sperren synchronen und asynchronen LoRa-TX sowie Testträger. Das RX-Profil, die Empfangsmetadaten und der bestehende MeshCore-Pfad werden für strukturell eindeutige MeshCore-Pakete weiterverwendet. Dual zählt AX.25-Eingänge lokal. [ADR 0006](docs/adr/0006-phase2-offline-kandidaten.md)
 

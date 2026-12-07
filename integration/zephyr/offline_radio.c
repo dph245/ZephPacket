@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "offline_radio.h"
+#include "rx_dispatch.h"
 #include "tx_events.h"
 
-#include "zephpacket/classify.h"
 #include <zephyr/sys/atomic.h>
 
 static struct {
@@ -137,11 +137,12 @@ bool zp_offline_submit(const void *radio, const uint8_t *frame, size_t length)
     return zp_radio_submit(&candidate.manager, request, frame, length, &id) == ZP_RADIO_ACCEPTED;
 }
 
-bool zp_offline_mesh_rx(const uint8_t *frame, size_t length, bool phy_verified)
+size_t zp_offline_mesh_rx(const uint8_t *frame, size_t length, bool phy_verified,
+                          uint8_t *dst, size_t capacity)
 {
-    const zephpacket_rx_classification result = zephpacket_classify(frame, length, phy_verified);
-    if (ZP_DUAL_PASSIVE && result.protocol == ZEPHPACKET_RX_AX25) {
+    const zephpacket_rx_protocol protocol = zp_rx_dispatch(frame, length, phy_verified, dst, capacity);
+    if (ZP_DUAL_PASSIVE && protocol == ZEPHPACKET_RX_AX25) {
         atomic_inc(&candidate.ax25_observed);
     }
-    return result.protocol == ZEPHPACKET_RX_MESHCORE;
+    return protocol == ZEPHPACKET_RX_MESHCORE ? length : 0;
 }

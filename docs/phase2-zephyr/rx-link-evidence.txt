@@ -1,0 +1,138 @@
+m1 baseline linker regions (bytes): {'FLASH': '503872', 'RAM': '226272'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=6144, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  20029d00 00000840 B mesh::lora_tx_wait_stacks
+  20030c38 00001844 B kheap__system_heap
+  20030280 00000900 b kheap_file_cache_heap
+  2002c600 00000a40 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_40023000_S_lora_0
+  2002f240 00001040 b sys_work_q_stack
+  2002da00 00001840 B z_main_stack
+m1 meshcore linker regions (bytes): {'FLASH': '505484', 'RAM': '228768'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=6144, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  20020ec8 00001240 b candidate
+  200315f8 00001844 B kheap__system_heap
+  20030c40 00000900 b kheap_file_cache_heap
+  2002cfc0 00000a40 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_40023000_S_lora_0
+  2002fc00 00001040 b sys_work_q_stack
+  2002e3c0 00001840 B z_main_stack
+  lora_radio_send: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  lora_radio_zc_send_async: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  lora_radio_test_cw: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  Resolved Kconfig changes after path normalization: {'CONFIG_TAINT': (None, 'y'), 'CONFIG_TAINT_BLOBS': (None, 'y'), 'CONFIG_ZEPHYR_HAL_ESPRESSIF_MODULE_BLOBS': (None, 'y')}
+m1 dual linker regions (bytes): {'FLASH': '505532', 'RAM': '228768'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=6144, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  20020ec8 00001240 b candidate
+  200315f8 00001844 B kheap__system_heap
+  20030c40 00000900 b kheap_file_cache_heap
+  2002cfc0 00000a40 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_40023000_S_lora_0
+  2002fc00 00001040 b sys_work_q_stack
+  2002e3c0 00001840 B z_main_stack
+  lora_radio_send: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  lora_radio_zc_send_async: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  lora_radio_test_cw: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  Resolved Kconfig changes after path normalization: {'CONFIG_TAINT': (None, 'y'), 'CONFIG_TAINT_BLOBS': (None, 'y'), 'CONFIG_ZEPHYR_HAL_ESPRESSIF_MODULE_BLOBS': (None, 'y')}
+
+t1000 baseline linker regions (bytes): {'FLASH': '386156', 'RAM': '218080'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_LORA_SX126X_NATIVE=n, CONFIG_LORA_LR11XX=y, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=2048, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  200288c0 00000840 B mesh::lora_tx_wait_stacks
+  2002fc38 00000844 B kheap__system_heap
+  2002f280 00000900 b kheap_file_cache_heap
+  2002b600 00000a40 B lr11xx_dio1_wq_stack_0
+  2002b1c0 00000440 B lr11xx_wedge_wq_stack_0
+  2002e240 00001040 b sys_work_q_stack
+  2002ca00 00001840 B z_main_stack
+t1000 meshcore linker regions (bytes): {'FLASH': '387924', 'RAM': '220640'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_LORA_SX126X_NATIVE=n, CONFIG_LORA_LR11XX=y, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=2048, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  2001fd78 00001240 b candidate
+  20030638 00000844 B kheap__system_heap
+  2002fc80 00000900 b kheap_file_cache_heap
+  2002c000 00000a40 B lr11xx_dio1_wq_stack_0
+  2002bbc0 00000440 B lr11xx_wedge_wq_stack_0
+  2002ec40 00001040 b sys_work_q_stack
+  2002d400 00001840 B z_main_stack
+  lora_radio_send: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  lora_radio_zc_send_async: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  Resolved Kconfig changes after path normalization: {'CONFIG_TAINT': (None, 'y'), 'CONFIG_TAINT_BLOBS': (None, 'y'), 'CONFIG_ZEPHYR_HAL_ESPRESSIF_MODULE_BLOBS': (None, 'y')}
+t1000 dual linker regions (bytes): {'FLASH': '387956', 'RAM': '220640'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_LORA_SX126X_NATIVE=n, CONFIG_LORA_LR11XX=y, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=2048, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  2001fd78 00001240 b candidate
+  20030638 00000844 B kheap__system_heap
+  2002fc80 00000900 b kheap_file_cache_heap
+  2002c000 00000a40 B lr11xx_dio1_wq_stack_0
+  2002bbc0 00000440 B lr11xx_wedge_wq_stack_0
+  2002ec40 00001040 b sys_work_q_stack
+  2002d400 00001840 B z_main_stack
+  lora_radio_send: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  lora_radio_zc_send_async: mov.w	r0, #4294967295	@ 0xffffffff | bx	lr
+  Resolved Kconfig changes after path normalization: {'CONFIG_TAINT': (None, 'y'), 'CONFIG_TAINT_BLOBS': (None, 'y'), 'CONFIG_ZEPHYR_HAL_ESPRESSIF_MODULE_BLOBS': (None, 'y')}
+
+heltec-ble baseline linker regions (bytes): {'FLASH': '654036', 'dram0_0_seg': '292440'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=45056, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  3fc9e0f0 00000800 B mesh::lora_tx_wait_stacks
+  0001a0ac A _libc_heap_size
+  3fca5628 0000b054 B kheap__system_heap
+  3fca4c70 00000900 b kheap_file_cache_heap
+  3fca0e70 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fca3c70 00001000 b sys_work_q_stack
+  3fca2470 00001800 B z_main_stack
+heltec-ble meshcore linker regions (bytes): {'FLASH': '654244', 'iram0_0_seg': '90612', 'dram0_0_seg': '294664'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=45056, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  000197fc A _libc_heap_size
+  3fcc9a58 000012c0 b candidate
+  3fca4c18 0000b054 B kheap__system_heap
+  3fca4260 00000900 b kheap_file_cache_heap
+  3fca0460 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fca3260 00001000 b sys_work_q_stack
+  3fca1a60 00001800 B z_main_stack
+  lora_radio_send: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  lora_radio_zc_send_async: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  lora_radio_test_cw: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  Resolved Kconfig changes after path normalization: {}
+heltec-ble dual linker regions (bytes): {'FLASH': '654244', 'iram0_0_seg': '90612', 'dram0_0_seg': '294664'}
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=45056, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  000197fc A _libc_heap_size
+  3fcc9a58 000012c0 b candidate
+  3fca4c18 0000b054 B kheap__system_heap
+  3fca4260 00000900 b kheap_file_cache_heap
+  3fca0460 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fca3260 00001000 b sys_work_q_stack
+  3fca1a60 00001800 B z_main_stack
+  lora_radio_send: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  lora_radio_zc_send_async: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  lora_radio_test_cw: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  Resolved Kconfig changes after path normalization: {}
+
+heltec-wifi baseline linker regions (bytes): {'FLASH': '879348', 'iram0_0_seg': '71868', 'dram0_0_seg': '333000'}
+  CONFIG_BT=n, CONFIG_WIFI=y, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=73728, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  3fc9a230 00000800 B mesh::lora_tx_wait_stacks
+  0001023c A _libc_heap_size
+  3fca30f0 00012054 B kheap__system_heap
+  3fca1430 00000900 b kheap_file_cache_heap
+  3fc9ce30 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fca0430 00001000 b sys_work_q_stack
+  3fc9ec30 00001800 B z_main_stack
+heltec-wifi meshcore linker regions (bytes): {'FLASH': '879540', 'iram0_0_seg': '72020', 'dram0_0_seg': '335904'}
+  CONFIG_BT=n, CONFIG_WIFI=y, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=73728, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  0000f6e4 A _libc_heap_size
+  3fccdd50 000012c0 b candidate
+  3fca2990 00012054 B kheap__system_heap
+  3fca0cd0 00000900 b kheap_file_cache_heap
+  3fc9c6d0 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fc9fcd0 00001000 b sys_work_q_stack
+  3fc9e4d0 00001800 B z_main_stack
+  lora_radio_send: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  lora_radio_zc_send_async: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  lora_radio_test_cw: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  Resolved Kconfig changes after path normalization: {}
+heltec-wifi dual linker regions (bytes): {'FLASH': '879540', 'iram0_0_seg': '72020', 'dram0_0_seg': '335904'}
+  CONFIG_BT=n, CONFIG_WIFI=y, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_LORA_SX126X_NATIVE=y, CONFIG_LORA_LR11XX=n, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=73728, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n
+  0000f6e4 A _libc_heap_size
+  3fccdd50 000012c0 b candidate
+  3fca2990 00012054 B kheap__system_heap
+  3fca0cd0 00000900 b kheap_file_cache_heap
+  3fc9c6d0 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fc9fcd0 00001000 b sys_work_q_stack
+  3fc9e4d0 00001800 B z_main_stack
+  lora_radio_send: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  lora_radio_zc_send_async: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  lora_radio_test_cw: entry	a1, 32 | movi.n	a2, -1 | retw.n
+  Resolved Kconfig changes after path normalization: {}

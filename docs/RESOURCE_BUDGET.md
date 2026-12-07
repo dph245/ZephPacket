@@ -129,3 +129,18 @@ Gepaarter Vergleich mit den vier passenden 0A-Companion-Baselines. Flash und RAM
 `candidate` belegt im ELF 4.672 B für Cortex-M4 und 4.800 B für ESP32-S3. Das Symbol umfasst Manager, Zephyr-Timer, Semaphor, Capture-Ablage und Offline-Zustand. Die neuen Komponenten allozieren keinen Heap. Die passive Variante spart den TX-Warte-Stack aus der Baseline ein (2.112 B mit Schutz auf Cortex-M4 und 2.048 B auf ESP32-S3). Sie legt keinen neuen Thread-Stack an. Die konfigurierte Main-Stackgröße bleibt 6.144 B, die System-Workqueue 4.096 B. Die dedizierten DIO-Workqueues belegen weiter 2.624 B auf Cortex-M4 beziehungsweise 2.560 B auf ESP32-S3. Der LR1110-Wedge-Watchdog-Stack bleibt bei 1.088 B. Die vollständige aktive Integration braucht eine neue Stack- und Ressourcenmessung. Es liegen keine Laufzeit-Hochwasser- oder Heap-Tiefstandsmessungen vor.
 
 Die normalisierten Kconfig-Zeilen stimmen beim Heltec mit den Baselines überein. Im gemeinsamen West-Cache melden die nRF-Builds zusätzlich drei Blob-/Taint-Flags, weil Espressif-Blobs vorhanden sind. Kontakte, Heapkonfiguration, Funk- und Transportoptionen sind gleich. Zyklus- und Zeitvergleiche der physischen Hardware folgen im Geräteprüfschritt. [Linker- und ELF-Auszüge](phase2-zephyr/link-evidence.txt) · [16 Image-Hashes](phase2-zephyr/artifacts.sha256)
+
+## MeshCore-RX-Nachprüfung
+
+Acht Companion-Pristine-Builds mit demselben ZInkCore-/Zephyr-Pin, dem Zephyr SDK 1.0.1 und den Baseline-Transportfragmenten aus dem ersten Review-Lauf. Die Werte zeigen belegte Linkerregionen in Byte. Bei Heltec sind es die App-Regionen `FLASH` und `dram0_0_seg`.
+
+| Board und Transport | Baseline Flash / RAM | MeshCore-only Flash / RAM | Dual Flash / RAM | Delta Dual Flash / RAM |
+| --- | ---: | ---: | ---: | ---: |
+| M1 BLE/USB | 503.872 / 226.272 | 505.484 / 228.768 | 505.532 / 228.768 | +1.660 / +2.496 |
+| T1000-E BLE/USB | 386.156 / 218.080 | 387.924 / 220.640 | 387.956 / 220.640 | +1.800 / +2.560 |
+| Heltec V3 BLE | 654.036 / 292.440 | 654.244 / 294.664 | 654.244 / 294.664 | +208 / +2.224 |
+| Heltec V3 Wi-Fi | 879.348 / 333.000 | 879.540 / 335.904 | 879.540 / 335.904 | +192 / +2.904 |
+
+Gegenüber dem ersten passiven Review-Build sinkt der Flash-Verbrauch auf M1 und T1000-E um 48 B in MeshCore-only und 64 B in Dual. Die RAM-Belegung ist in allen Profilen gleich wie im ersten Review-Build. Der korrigierte Übergabepfad arbeitet mit dem vorhandenen RX-Ring und dem Dispatcher-Puffer. Konfigurierte Heaps, Stacks, Transportoptionen und die Kontaktlimits von 350 auf M1/T1000-E bzw. 120 auf Heltec sind gegenüber der jeweiligen Baseline gleich. Die Kconfig-Unterschiede auf nRF betreffen die drei Espressif-Blob-/Taint-Flags des West-Arbeitsbereichs. [Linker-, ELF- und Kconfig-Auszüge](phase2-zephyr/rx-link-evidence.txt) · [16 Image-Hashes](phase2-zephyr/rx-artifacts.sha256)
+
+Die frühen SX1262- und LR1110-IRQ-Decoder auf dem separaten Adapterbranch werden ausschließlich im Hosttest gebaut. Die statischen Linkerwerte belegen den passiven Stand. Für die spätere Geräteintegration stehen gepaarte Linkerberichte, Stack-Hochwasser und Heap-Tiefstand unter Last aus.
