@@ -1,0 +1,134 @@
+--- a/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
++++ b/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
+@@ -517,6 +517,17 @@
+ 	}
+ }
+ 
++/* The Companion may cache parameters, but only the driver owns their validity. */
++bool zp_hw_rx_needs_config(const struct device *dev)
++{
++	struct lora_radio_data *common = dev->data;
++
++	k_mutex_lock(&common->lock, K_FOREVER);
++	bool required = !common->configured || LORA_RADIO_ZC(dev)->candidate_locked;
++	k_mutex_unlock(&common->lock);
++	return required;
++}
++
+ /* A reception already running only takes the new callback */
+ int lora_radio_zc_recv_async(const struct device *dev, lora_recv_cb cb, void *user_data)
+ {
+@@ -527,6 +538,8 @@
+ 
+ 	if (cb == NULL) {
+ 		zc_rx_cancel(dev);
++	} else if (!common->configured || LORA_RADIO_ZC(dev)->candidate_locked) {
++		ret = -EINVAL;
+ 	} else if (op_is_rx(common->op) && common->waiter == NULL) {
+ 		common->rx_cb = cb;
+ 		common->rx_cb_user_data = user_data;
+@@ -565,6 +578,10 @@
+ 
+ 	k_mutex_lock(&common->lock, K_FOREVER);
+ 
++	if (!common->configured || LORA_RADIO_ZC(dev)->candidate_locked) {
++		ret = -EINVAL;
++		goto unlock;
++	}
+ 	if (!op_is_rx(common->op) || common->waiter != NULL) {
+ 		ret = lora_radio_recv_duty_cycle_async(dev, rx_period, sleep_period, cb,
+ 						       user_data);
+--- a/adapters/radio/LoRaRadio.cpp
++++ b/adapters/radio/LoRaRadio.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include "LoRaRadio.h"
+ #include "offline_radio.h"
++#include "hardware/acceptance.h"
+ #include "radio_common.h"
+ #include "pm_sleep_guard.h"
+ #include <mesh/MeshCore.h>   /* MAX_TRANS_UNIT */
+@@ -288,6 +289,9 @@
+ 	}
+ 
+ 	RxPacket *pkt = &self->_rx_ring[head];
++#if ZP_RX_ACCEPTANCE
++	pkt->observed_ms = k_uptime_get();
++#endif
+ 
+ 	if (size > sizeof(pkt->data)) {
+ 		atomic_inc(&self->_packets_recv_errors);
+@@ -479,6 +483,10 @@
+ 
+ 	const char *who = tx ? "configureTx" : "configureRx";
+ 
++	if (_config_cached && zp_hw_rx_needs_config(_dev)) {
++		_config_cached = false;
++	}
++
+ 	/* cad.ceiling: the driver's CAD mode changes, to none for one transmit or
+ 	 * back to LBT after it. lora_config() wants the chip at rest (SX126x
+ 	 * refuses it from RX), so walk it through REST as reconfigure() does. */
+@@ -624,6 +632,10 @@
+ void LoRaRadio::startReceive()
+ {
+ 	configureRx();
++	if (!_config_cached) {
++		atomic_set(&_in_recv_mode, 0);
++		return;
++	}
+ 
+ 	int ret;
+ 
+@@ -794,7 +806,14 @@
+ 
+ 		const RxPacket *pkt = &_rx_ring[tail];
+ 		const size_t capacity = sz > 0 ? static_cast<size_t>(sz) : 0;
+-		const size_t len = zp_offline_mesh_rx(pkt->data, pkt->len, true, bytes, capacity);
++#if ZP_RX_ACCEPTANCE
++		const zp_rx_observation observation{pkt->observed_ms, pkt->rssi, pkt->snr_x4};
++		const auto *metadata = &observation;
++#else
++		const zp_rx_observation *metadata = nullptr;
++#endif
++		const size_t len = zp_offline_mesh_rx(pkt->data, pkt->len, true, bytes, capacity,
++						      metadata);
+ 		if (len != 0) {
+ 			_last_rssi = (float)pkt->rssi;
+ 			_last_snr = (float)pkt->snr_x4 / 4.0f;
+@@ -1291,6 +1310,15 @@
+  * cadence; kept in separate functions. */
+ void LoRaRadio::radioMaintenance()
+ {
++	/* An IRQ worker can revoke the configuration without a packet callback.
++	 * Retry through the normal executor, with a cooldown after each attempt. */
++	if (_prefs && device_is_ready(_dev) && k_uptime_get() >= _rx_recovery_after_ms &&
++	    zp_hw_rx_needs_config(_dev)) {
++		recoverRxState();
++		_rx_recovery_after_ms = k_uptime_get() + 1000;
++		return;
++	}
++
+ 	/* Never mid-TX or mid-RX: both jobs warm-sleep the chip. The RX counters
+ 	 * cannot see a packet landing now; isReceiving() can. */
+ 	if (atomic_get(&_tx_active) || isReceiving()) {
+--- a/adapters/radio/LoRaRadio.h
++++ b/adapters/radio/LoRaRadio.h
+@@ -272,6 +272,9 @@
+ 		uint16_t len;
+ 		int16_t rssi;
+ 		int8_t snr_x4;   /* quarter dB */
++#if ZP_RX_ACCEPTANCE
++		int64_t observed_ms;
++#endif
+ 	};
+ 	RxPacket _rx_ring[RX_RING_SIZE];
+ 	atomic_t _rx_head;
+@@ -393,6 +396,7 @@
+ 	/* Config cache — skip redundant hwConfigure() */
+ 	struct lora_modem_config _last_cfg;
+ 	bool _config_cached;
++	int64_t _rx_recovery_after_ms = 0;
+ 	/* cad.ceiling: buildModemConfig() asks for no LBT CAD (set only around one
+ 	 * transmit's configureTx()), and the driver may still hold such a config
+ 	 * (cleared once an LBT config is accepted). */

@@ -1,6 +1,6 @@
 # Phase 2 – Review der SPI-/DIO-Anbindung
 
-Freigegebene Ausgangsbasis ist `phase2-adapter-offline-reviewed` auf `c3486de99c2917525dbd7e80424264326db13f98`. Die Nacharbeit zu `0b59ede` steht auf `codex/phase2-hardware-binding` zur unabhängigen Nachprüfung. Der [LR1110-Befehlsnachweis](LR1110_COMMANDS.md) dokumentiert Wiederaufbau und selektive IRQ-Quittierung. Beim M1 erfordert ein gescheiterter Vollrefresh eine erneute Darstellung auch für den zuvor gespeicherten Bildhash. Die RX-/CAD-only-Geräteabnahme bleibt bis zur unabhängigen Nachprüfung zurückgestellt. Physischer LoRa-TX bleibt gesperrt. [Entscheidung und technische Grenzen](../adr/0009-phase2-hardware-binding.md)
+Die native SPI-/DIO-Anbindung ist seit `phase2-hardware-binding-reviewed` auf `4d387af4db08ecd2b91ce84d289bb95820861f70` unabhängig offline geprüft. Die praktische Geräteabnahme steht aus. Der [Heltec-BLE-Abnahmekandidat](HELTEC_ACCEPTANCE.md) beschreibt den ersten gemeinsamen Test auf Basis dieses Plans. Der [LR1110-Befehlsnachweis](LR1110_COMMANDS.md) dokumentiert Wiederaufbau und selektive IRQ-Quittierung. Physischer LoRa-TX bleibt gesperrt und Duty-Cycle-RX deaktiviert. [Entscheidung und technische Grenzen](../adr/0009-phase2-hardware-binding.md)
 
 ## Diagnose
 

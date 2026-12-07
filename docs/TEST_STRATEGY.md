@@ -472,3 +472,55 @@ Die übrigen Prüfungen folgen den Host-, Simulator-, MeshCore- und Companion-Be
 - Aufgelöste Transport-, Kontakt-, Tick-, Heap- und Stackwerte gegen die jeweilige App-`.config` der Ausgangsrevision geprüft. `CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n` gilt in allen 16 App-Konfigurationen. Prüfung mit dem vom Build konfigurierten `CMAKE_OBJDUMP` und `--disassemble=<Symbol>`: `lora_radio_send` und `lora_radio_zc_send_async` in allen Varianten sowie `lora_radio_test_cw` auf M1/Heltec und `lr11xx_hal_write` auf T1000-E erreichen `zp_hw_refuse_tx`.
 
 Die Nacharbeit lief vollständig offline. Es gab keinen Gerätezugriff, kein Flashen und keine HF-Aussendung.
+
+## Heltec BLE-Abnahmekandidat
+
+Ausgangsrevision `4d387af4db08ecd2b91ce84d289bb95820861f70` (Tag `phase2-hardware-binding-reviewed`), Kandidat `codex/phase2-heltec-acceptance`. Ausführung auf Linux x86_64 mit Host GCC/G++ 14.2.0, Python 3.13.5, CMake 3.31.6, Ninja 1.12.1, West 1.5.0 und Zephyr SDK 1.0.1/Xtensa GCC 14.3.0. Pins und Buildumgebung stehen in der [Abnahmeanleitung](phase2-zephyr/HELTEC_ACCEPTANCE.md#build-reproduzieren).
+
+```bash
+cmake -S . -B /pfad/host-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /pfad/host-release
+ctest --test-dir /pfad/host-release --output-on-failure
+cmake -S . -B /pfad/host-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS="-Werror -fno-pie" -DCMAKE_EXE_LINKER_FLAGS=-no-pie \
+  -DZEPHPACKET_SANITIZERS=ON
+cmake --build /pfad/host-asan
+ASAN_OPTIONS=detect_leaks=0 ctest --test-dir /pfad/host-asan --output-on-failure
+integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"
+```
+
+Release und ASan/UBSan je 7/7 ohne abgewählte CTest-Fälle. LeakSanitizer war deaktiviert. Der ZInkCore-Host-Replay besteht mit 270/270. Er vergleicht die RX-Übergabe in beiden passiven Profilen bytegleich und genau einmal gegen den gepinnten Dispatcher.
+
+Im jeweils separat gebauten West-Baum auf den angegebenen Revisionen ausführen:
+
+```bash
+python3 integration/zephyr/tests/test_rx_recovery.py "$baseline_west"
+python3 integration/zephyr/tests/test_rx_recovery.py "$baseline_west" --sanitizers
+python3 integration/zephyr/tests/test_rx_recovery.py "$candidate"
+python3 integration/zephyr/tests/test_rx_recovery.py "$candidate" --sanitizers
+for ticks in 10000 32768; do
+  python3 integration/zephyr/tests/test_pinned_native.py "$candidate" cad --ticks "$ticks"
+  ASAN_OPTIONS=detect_leaks=0 python3 integration/zephyr/tests/test_pinned_native.py \
+    "$candidate" cad --ticks "$ticks" --sanitizers
+done
+for check in lr1110-routing lr1110-reset lr1110-rebuild lr1110-irq-read lr1110-irq-header-error; do
+  python3 integration/zephyr/tests/test_pinned_native.py "$candidate" "$check"
+  ASAN_OPTIONS=detect_leaks=0 python3 integration/zephyr/tests/test_pinned_native.py \
+    "$candidate" "$check" --sanitizers
+done
+```
+
+Die gezielte Reproduktion scheitert auf `4d387af` in beiden Läufen an der ausgebliebenen Recovery. Beide Korrekturläufe bestehen mit dem normalen SX1262-Recovery-Vertrag und dem separaten LR1110-Konfigurations-Recovery-Hook. Die Fixture injiziert den asynchron entwerteten Treiberzustand. Sie prüft die Cacheentscheidung aus dem Companion und die unmittelbare Ablehnung bei ungültiger Konfiguration aus dem nativen Aufrufpfad. Weitere Prüffälle sind fehlgeschlagene Wiederherstellung, fehlgeschlagene Modemkonfiguration, Drosselung und anschließender RX-Neustart. Die vier CAD- und zehn gezielten LR1110-Läufe bestanden. Die Harnesses verwenden simulierte Zeit und Chipzustände.
+
+Offline-Gegenproben zum Abnahmeablauf: Generator mit Standardwerten und mit `--via TRACE-15` ausgeführt. Die C-Gegenprobe akzeptiert die UI-Payloads mit 34 und 41 Bytes und weist eine falsche PHY-CRC beziehungsweise eine mutierte AX.25-FCS ab. Der Python-Prüfclient wurde mit simuliertem GATT über zwei Verbindungen ausgeführt. Geräteinfo meldet 120 Kontakte, Core-/Radio-Stats werden dekodiert, ein fremdes Push-Paket bleibt unbeachtet und ein Abbruch löst die erneute Abfrage aus. Das BlueZ-Backend und die elektrische UART-Ausgabe bleiben an echter Hardware zu prüfen.
+
+Für den Build zuerst den isolierten West-Baum wie in der [Anleitung](phase2-zephyr/HELTEC_ACCEPTANCE.md#build-reproduzieren) vorbereiten. Anschließend:
+
+```bash
+integration/zephyr/build-candidates.sh "$candidate" heltec-acceptance
+integration/zephyr/build-candidates.sh "$candidate" heltec-ble
+```
+
+Der zweite Aufruf baut MeshCore-only und Dual ohne Abnahmelogger als Kompatibilitätsprüfung. Die aufgelöste Gerätekonfiguration und Disassembly des Abnahme-ELF belegen BLE, 120 Kontakte, deaktiviertes Duty-Cycle-RX und die bestehenden Ablehnungen für natives synchrones und asynchrones TX sowie CW. Die SX1262-HAL-Sperre deckt `SetTx`, beide Testträger-Einstiege und einen von CAD-only abweichenden Exit-Modus ab. Diese Etappe wiederholt weder die vollständige Board-Buildmatrix noch die vollständige Zephyr-Simulatormatrix. Es fanden weder Flash- noch Gerätezustandsprüfungen oder HF-Aussendungen statt.
+
+Der Linker meldet für das Abnahmeprofil 655.012 B FLASH, 95.804 B IRAM und 308.016 B DRAM. Gegenüber dem gleich gebauten Dual-Profil ohne Abnahmelogger sind das +736 B FLASH, +5.132 B IRAM und +13.088 B DRAM. Der konfigurierte Kernel-Heap bleibt bei 45.056 B, Main-/Workqueue-Stacks bei 6.144/4.096 B. MCUboot ist in den drei Builds bytegleich und stimmt mit der abgelegten Hardware-Review-Prüfsumme überein. Laufzeitreserven werden in der Geräteabnahme gemessen. Die drei Builds melden die bekannten Kconfig-Warnungen zu `HW_STACK_PROTECTION`, `MCUBOOT_UPDATE_FOOTER_SIZE` und `SETTINGS_FILE_PATH`.

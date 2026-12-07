@@ -3,6 +3,7 @@
 #include "rx_dispatch.h"
 #include "tx_events.h"
 #include "hardware/diagnostic.h"
+#include "hardware/acceptance.h"
 
 #include <zephyr/sys/atomic.h>
 
@@ -126,6 +127,9 @@ bool zp_offline_claim(const void *radio)
     zp_radio_set_diagnostics(&candidate.manager, zp_diag_record);
     zp_diag_note(ZP_DIAG_LOCKED, ZP_DIAG_TX, 0, zp_zephyr_now_us(), ZP_RADIO_OFFLINE);
     candidate.owner = radio;
+#if ZP_RX_ACCEPTANCE
+    zp_acceptance_start();
+#endif
     return true;
 }
 
@@ -147,11 +151,18 @@ bool zp_offline_submit(const void *radio, const uint8_t *frame, size_t length)
 }
 
 size_t zp_offline_mesh_rx(const uint8_t *frame, size_t length, bool phy_verified,
-                          uint8_t *dst, size_t capacity)
+                          uint8_t *dst, size_t capacity,
+                          const struct zp_rx_observation *observation)
 {
+#if !ZP_RX_ACCEPTANCE
+    ARG_UNUSED(observation);
+#endif
     const zephpacket_rx_protocol protocol = zp_rx_dispatch(frame, length, phy_verified, dst, capacity);
     if (ZP_DUAL_PASSIVE && protocol == ZEPHPACKET_RX_AX25) {
         atomic_inc(&candidate.ax25_observed);
+#if ZP_RX_ACCEPTANCE
+        zp_acceptance_ax25(frame, length, observation);
+#endif
     }
     return protocol == ZEPHPACKET_RX_MESHCORE ? length : 0;
 }

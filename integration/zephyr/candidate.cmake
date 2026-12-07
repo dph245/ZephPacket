@@ -20,3 +20,17 @@ target_compile_definitions(app PRIVATE ZP_DUAL_PASSIVE=$<STREQUAL:${ZP_PROFILE},
 target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hardware/cad.c"
                            "${CMAKE_CURRENT_LIST_DIR}/hardware/diagnostic.c")
 target_compile_definitions(app PRIVATE ZP_DIAG_RING=$<STREQUAL:$ENV{ZP_DIAG_RING},1>)
+
+if("$ENV{ZP_RX_ACCEPTANCE}" STREQUAL "1")
+    if(NOT ZP_PROFILE STREQUAL "dual" OR NOT CONFIG_LORA_SX126X_NATIVE OR
+       NOT CONFIG_BT OR CONFIG_WIFI OR NOT CONFIG_UART_CONSOLE OR
+       CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE OR NOT CONFIG_LOG_MODE_DEFERRED OR
+       NOT CONFIG_LOG_BACKEND_UART OR NOT CONFIG_ZEPHCORE_MAX_CONTACTS EQUAL 120 OR
+       NOT "$ENV{ZP_DIAG_RING}" STREQUAL "1")
+        message(FATAL_ERROR "Heltec acceptance requires dual continuous RX, deferred UART logging and 120 contacts")
+    endif()
+    target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hardware/acceptance.c")
+    target_compile_definitions(app PRIVATE ZP_RX_ACCEPTANCE=1)
+else()
+    target_compile_definitions(app PRIVATE ZP_RX_ACCEPTANCE=0)
+endif()

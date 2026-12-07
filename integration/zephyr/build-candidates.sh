@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if (( $# < 1 || $# > 2 )); then
-  echo "Usage: $0 PREPARED_ISOLATED_WEST_DIR [m1|t1000|heltec-ble|heltec-wifi]" >&2
+  echo "Usage: $0 PREPARED_ISOLATED_WEST_DIR [m1|t1000|heltec-ble|heltec-wifi|heltec-acceptance]" >&2
   exit 2
 fi
 integration=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -15,8 +15,14 @@ case "${ZP_DIAG_RING:-0}" in
   1) suffix=-diag ;;
   *) echo "ZP_DIAG_RING must be 0 or 1" >&2; exit 2 ;;
 esac
+if [[ "$board_selection" == heltec-acceptance ]]; then
+  export ZP_DIAG_RING=1 ZP_RX_ACCEPTANCE=1
+  suffix=-acceptance
+else
+  export ZP_RX_ACCEPTANCE=0
+fi
 case "$board_selection" in
-  all|m1|t1000|heltec-ble|heltec-wifi) ;;
+  all|m1|t1000|heltec-ble|heltec-wifi|heltec-acceptance) ;;
   *) exit 2 ;;
 esac
 # A scratch copy is explicitly marked by prepare-candidates.sh. Never patch
@@ -29,11 +35,14 @@ fi
 cd "$west_dir"
 # The hardware patch replaces parts of the passive patch. Check the last
 # patch first so repeated builds do not try to reapply overlapping hunks.
-if ! git apply --check -R --directory=zephcore "$integration/hardware/zink.patch" 2>/dev/null; then
-  if ! git apply --check -R --directory=zephcore "$integration/zinkcore.patch" 2>/dev/null; then
-    git apply --directory=zephcore "$integration/zinkcore.patch"
+if ! git apply --check -R --directory=zephcore "$integration/hardware/acceptance.patch" 2>/dev/null; then
+  if ! git apply --check -R --directory=zephcore "$integration/hardware/zink.patch" 2>/dev/null; then
+    if ! git apply --check -R --directory=zephcore "$integration/zinkcore.patch" 2>/dev/null; then
+      git apply --directory=zephcore "$integration/zinkcore.patch"
+    fi
+    git apply --directory=zephcore "$integration/hardware/zink.patch"
   fi
-  git apply --directory=zephcore "$integration/hardware/zink.patch"
+  git apply --directory=zephcore "$integration/hardware/acceptance.patch"
 fi
 mkdir -p zephcore/patches/zephyr-new/include/zephyr/zephpacket
 cad_header=zephcore/patches/zephyr-new/include/zephyr/zephpacket/cad.h
@@ -69,27 +78,31 @@ export ZP_CANDIDATE_CMAKE="$integration/candidate.cmake"
 export PYTHONDONTWRITEBYTECODE=1 CCACHE_DISABLE=1
 export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
 export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-3}
-for name in m1 t1000 heltec-ble heltec-wifi; do
-  if [[ "$board_selection" != all && "$board_selection" != "$name" ]]; then
-    continue
-  fi
+boards=(m1 t1000 heltec-ble heltec-wifi)
+if [[ "$board_selection" != all ]]; then
+  boards=("$board_selection")
+fi
+for name in "${boards[@]}"; do
+  profiles=(meshcore dual)
   args=()
   case "$name" in
     m1) board=thinknode_m1 ;;
     t1000) board=t1000_e ;;
-    heltec-ble|heltec-wifi)
+    heltec-ble|heltec-wifi|heltec-acceptance)
       board=heltec_wifi_lora32_v3/esp32s3/procpu
       args+=(--sysbuild)
-      if [[ "$name" == heltec-ble ]]; then
-        conf=ble/wifi_companion.conf
-      else
-        conf=wifi/wifi-only.conf
+      conf="$repo/docs/baseline/heltec-v3/ble/wifi_companion.conf"
+      if [[ "$name" == heltec-wifi ]]; then
+        conf="$repo/docs/baseline/heltec-v3/wifi/wifi-only.conf"
+      elif [[ "$name" == heltec-acceptance ]]; then
+        profiles=(dual)
+        conf+=";$integration/hardware/heltec-acceptance.conf"
       fi
-      args+=(-- "-DEXTRA_CONF_FILE=$repo/docs/baseline/heltec-v3/$conf")
+      args+=(-- "-DEXTRA_CONF_FILE=$conf")
       ;;
   esac
-  for profile in meshcore dual; do
-    build="zp-$name-$profile$suffix"
+  for profile in "${profiles[@]}"; do
+    build="zp-${name%-acceptance}-$profile$suffix"
     ZP_CANDIDATE_PROFILE="$profile" west build -p always -b "$board" -d "$build" zephcore "${args[@]}" \
       >"$build.log" 2>&1 || { tail -60 "$build.log" >&2; exit 1; }
     echo "$build passed"

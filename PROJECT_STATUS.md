@@ -1,8 +1,23 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Der Offline-Adapter ist unabhängig nachgeprüft und freigegeben.** `main`, der annotierte Meilenstein `phase2-adapter-offline-reviewed` und der erhaltene Review-Branch `codex/phase2-active-adapters` verweisen auf `c3486de99c2917525dbd7e80424264326db13f98`.
+Stand 7. Dezember 2026. **Die native SPI-/DIO-Anbindung ist unabhängig offline geprüft.** `main` und der annotierte Tag `phase2-hardware-binding-reviewed` verweisen auf `4d387af4db08ecd2b91ce84d289bb95820861f70`.
 
-## Phase 2 – Native SPI-/DIO-Anbindung
+## Phase 2 – Erste kontrollierte Geräteabnahme
+
+Der Entwicklungsbranch `codex/phase2-heltec-acceptance` bereitet die gemeinsame Heltec-V3-Abnahme vor. Der zusätzliche RX-Recovery-Befund trifft auf `4d387af` zu. Der native SX1262-/LR1110-Treiber kann RX/CAD nach einem Fehler asynchron sperren. Der Companion übersprang bei unveränderten Parametern die Neukonfiguration, obwohl der Treiber sie voraussetzte. Beide Cache-Shortcuts fragen jetzt die unter dem Treiber-Mutex geprüfte Gültigkeit ab. Der bestehende Wartungslauf stößt bei gesperrtem RX die vorhandene Wiederanlaufsequenz mit mindestens einer Sekunde Abstand zwischen Wartungsversuchen an. Der Treiber gibt RX/CAD erst nach bestätigter Recovery und erfolgreicher Konfiguration frei. [ADR 0009](docs/adr/0009-phase2-hardware-binding.md#heltec-abnahmekandidat-und-rx-recovery)
+
+Der Kandidat `heltec-acceptance` verwendet MCUboot, den bestehenden MeshCore-BLE-Companion mit 120 Kontakten und das Dual-RX-Profil. USB gibt die klassifizierten AX.25-Frames mit bestätigter FCS und Empfangsmetadaten aus. Der getrennte BLE-Prüfclient liest bestehende Companion-Daten. Der Offline-Generator erzeugt einen synthetischen AX.25-UI-Frame mit `HELLO ZEPHPACKET`. [Anleitung und Referenzsender](docs/phase2-zephyr/HELTEC_ACCEPTANCE.md) · [Prüfsummen](docs/phase2-zephyr/heltec-acceptance.sha256)
+
+| Evidenz | Ergebnis |
+| --- | --- |
+| Host und simulierte Fehler | CTest 7/7 in Release und 7/7 mit ASan/UBSan. RX-Recovery reproduziert den Cachefehler auf `4d387af`. Mit der Korrektur bestehen SX1262- und LR1110-Recovery-Modelle auch mit ASan/UBSan. Gezielte native CAD- und LR1110-Harnesses bestanden. |
+| MeshCore-Regression | Gepinnter RX-Replay 270/270. Gültige MeshCore-Frames bleiben bei der Übergabe bytegleich und einmalig. BLE-Abfragen und Reconnect wurden mit simuliertem GATT geprüft. |
+| Build und statische Prüfung | Drei Heltec-BLE-Builds. Der Abnahme-Build hat 120 Kontakte, ausgeschaltetes Duty-Cycle-RX, BLE und UART-Diagnose. Das App-ELF enthält die Sperren für native TX-Aufrufe und die physischen SX1262-TX-Einstiege. |
+| Geräte und HF | Die unabhängige Review des neuen Branches und die Geräteabnahme mit dem Product Owner stehen aus. BLE/USB im Betrieb, tatsächlicher AX.25- und MeshCore-Empfang, Wiederanlauf unter Gerätefehlern, Funkruhe und Ressourcen unter Last bleiben Gegenstand dieser Abnahme. |
+
+[Prüfbefehle und Grenzen](docs/TEST_STRATEGY.md#heltec-ble-abnahmekandidat)
+
+## Phase 2 – Native SPI-/DIO-Anbindung vor dem Offline-Review
 
 Die gezielte Nacharbeit zu `0b59edebf99cee9a9f23da64729d0489f683ac2a` steht auf `codex/phase2-hardware-binding` zur unabhängigen Nachprüfung. Der LR1110 erhält den aus `HEADER_ERROR` abgeleiteten Pufferkorrekturbedarf über getrennte IRQ-Durchläufe derselben RX-Operation. Der SSD16xx reicht BUSY-GPIO-Lesefehler weiter. Bei betroffenem Flush oder Vollrefresh bleibt der Bildcache bis zur erfolgreichen Wiederherstellung ungültig. [ADR 0009](docs/adr/0009-phase2-hardware-binding.md) · [Prüfnachweise](docs/TEST_STRATEGY.md#nacharbeit-zu-0b59ede)
 
