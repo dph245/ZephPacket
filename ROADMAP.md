@@ -28,7 +28,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 1 – AX.25-Codec und passive Klassifikation
 
-**Status:** 1A freigegeben. 1B umgesetzt und auf Linux geprüft. Die Firmware-Einbindung folgt in Phase 2. [Nachweise](PROJECT_STATUS.md#arbeitspaket-1b)
+**Status:** 1A und 1B freigegeben. Die Firmware-Einbindung folgt in Phase 2. [Nachweise](PROJECT_STATUS.md#arbeitspaket-1b)
 
 - **Umfang und Voraussetzung:** Öffentliche Spezifikationen, nachvollziehbare Regeln des ZephPacket-LoRa-Profils und eigene Vektor-Herkunft.
 - **Arbeitspakete:** 1A Adressen, FCS, Framegrenzen und syntaktische Modulo-8-Frameprüfung. 1B passiver Klassifikator mit MeshCore-Headerprüfungen, versionierten Vektoren, Fehlerdiagnose und Typ-/Längenmatrix.
@@ -37,7 +37,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 2 – Gemeinsamer Radio Manager
 
-**Status:** Geplant. Produktive Integrationsprüfung nach 0A und Phase 1.
+**Status:** In Arbeit. Radio Manager, Scheduler, CAD-Ereignisse und Airtime-Admission sind im deterministischen Fake-Radio implementiert und geprüft. Zephyr-Adapter, Kandidaten-Builds und Geräte-/Client-Nachweise stehen aus. [Nachweise](PROJECT_STATUS.md#phase-2--hardwareunabhängiger-radio-manager)
 
 - **Umfang und Voraussetzung:** Bestehender MeshCore-Datenpfad mit TX-Baseline und geprüfter RX-/CAD-Abstraktion. Phasenübergreifend vorbereitbar ist das Fake-Radio.
 - **Arbeitspakete:** Radio-Zustandsmaschine, RX- und TX-Besitz, Scheduler, gemeinsames Airtime-Gate, persistente beziehungsweise konservativ geschlossene Budgetwiederaufnahme, Fehler- und Diagnoseverträge. SX1262- und LR1110-Smoke-Builds. Interne Monitoring-Ereignisse früh festlegen.
@@ -48,6 +48,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 **Status:** Geplant. HF-Versuche stehen unter separater Freigabe.
 
+- **Heltec-Profile:** Getrennte BLE- und Wi-Fi-Builds haben Vorrang. Die bestehende Referenzgrenze von 120 Kontakten bleibt erhalten. Eine Erhöhung ist eine optionale Optimierung nach integrierter Last- und Reservemessung. [Transport-Baselines](docs/RESOURCE_BUDGET.md#heltec-v3-transport-baselines)
 - **Umfang und Voraussetzung:** Codec und Radio Manager abgenommen. Heltec V3 zuerst. Testmodus und Referenzgerät sind versioniert.
 - **Arbeitspakete:** KISS und UI zuerst über USB/Serial am Prüfplatz. Danach zwei primäre Heltec-Dual-Companion-Builds, je einer für BLE und für Wi-Fi/TCP. In jedem Build MeshCore Companion und den AX.25-Dienst gleichzeitig über den Haupttransport bereitstellen. Unbenutzten drahtlosen Stack über Kconfig ausschließen. LinBPQ/BPQ32, unveränderte AXLoRaTNC-Station sowie LinFBB-Grundpfad prüfen. Frühe M1-/T1000-E-Laufzeit- und Präambelprüfungen.
 - **Abnahme und Regression:** Je vorgesehener Kombination ein Host↔Funk-Rundlauf mit bytegenauer Prüfung in beide Richtungen. KISS-Framefragmentierung, Escapes, Backpressure und Reconnect ohne Modusverwechslung. Keine unbeabsichtigte Antwort oder Weiterleitung in der festgelegten Legacy-Matrix. Unveränderten MeshCore-Companion und -Repeater einbeziehen. Je ein gleichzeitiger MeshCore-/AX.25-Nachweis für BLE und Wi-Fi, einschließlich Kconfig-/Linker-Prüfung. Ein Offenbefund sperrt die betroffene Freigabekombination.

@@ -1,11 +1,48 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **1A und Baseline 0A sind freigegeben. Arbeitspaket 1B ist umgesetzt und auf dem Host geprüft.** Die beiden zusätzlichen Heltec-V3-ZInkCore-Transport-Baselines sind gebaut und vermessen. Geräte- und Client-Abnahmen stehen aus. [Evaluierung](Evaluierung/README.md)
+Stand 7. Dezember 2026. **Baseline 0A sowie Arbeitspakete 1A und 1B sind freigegeben. Phase 2 ist in Arbeit.** Der hardwareunabhängige Radio Manager ist umgesetzt und im Fake-Radio geprüft. Die Heltec-Transportmessungen bestätigen BLE und Wi-Fi als getrennte Primärprofile. [Roadmap](ROADMAP.md)
 
 ## Wiedereinstieg
 
-1. **Nächster Roadmap-Schritt 2:** Radio Manager und Airtime-Admission im Fake-Radio prüfen. Bei der RX-Integration muss positive PHY-Integrität vorliegen. Nur ein eindeutiges 1B-Ergebnis erlaubt die Übergabe an genau einen Stack. Die Protokoll- und Zustandsprüfung bleibt dort verbindlich.
+1. **Phase 2 fortsetzen:** Im nächsten Integrationsschritt einen isolierten Zephyr-Adapter gegen Baseline 0A entwerfen. Zuerst Besitz und TX/CAD-Ereignisse für SX1262 und LR1110 festlegen, `cad.ceiling` abklären und die vorhandenen TX-Aufrufer sowie Funk-Konfigurationspfade auf den Manager führen. Am RX-Eingang positive PHY-Integrität und eindeutige 1B-Klasse für Dual Mode nachweisen. Beim MeshCore-only-Profil den bisherigen Decoder-, Logging- und Statistikpfad als Vergleich einbeziehen.
 2. In Phase 3 die getrennten Heltec-Baselines als Vergleich für die primären Dual-Companion-Profile verwenden und die MeshCore-Clientverträge, gleichzeitige AX.25-Nutzung und Laufzeitreserven prüfen. [Roadmap](ROADMAP.md) · [Buildmatrix](docs/RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+
+## Phase 2 – Hardwareunabhängiger Radio Manager
+
+Prüfstand ist der ZephPacket-Arbeitsbaum auf Basis `7a87d5825a45f75b590d715f119b196f265c8c2c` mit den Phase-2-Änderungen. `zephpacket_radio` ist eine separate heapfreie C99-Bibliothek. Verwaltungsframes verwenden dieselbe Zulassung wie Daten- und Kontrollframes. Terminalergebnisse unterscheiden bestätigtes TX mit tatsächlichem Sendeschluss, sicher ausgebliebenes TX und unklaren Ausgang. [API](include/zephpacket/radio.h) · [Architektur](docs/ARCHITECTURE.md#hardwareunabhängiger-stand-in-phase-2)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Host, Linux x86_64, GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1, Python 3.13.5 | Release 6/6 CTest, separater Debug-Build mit ASan/UBSan 6/6. LeakSanitizer war deaktiviert. Separater Bibliotheksbuild mit `BUILD_TESTING=OFF` bestanden. Bestehende Codec-, 256-Startbyte-, MeshCore-Korpus- und Fuzz-Prüfungen liefen mit. |
+| Besitz, Rückstau und Fehler | Zweiter Chip-Claim abgewiesen. Vier TX-Plätze pro Protokoll, je einer für Kontrolle reserviert. RX-Busy, wiederholtes CAD-busy, CAD-Fehler, CAD-Deadline, TX-Timeout, Abbruch, verloren gegangener und doppelter Callback, Uhr-Rücksprung sowie verspäteter Callback nach Reset geprüft. Fehlende Funkruhe und widersprüchliche TX-Messung sperren weitere Starts. |
+| MeshCore-Regression | Alle 23 strukturell gültigen Frames des synthetischen Korpus `v1b.1` in MeshCore-only und Dual ohne AX.25-Last mit identischen TX-Bytes, Längen und virtuellen Zeitpunkten. Separat auf dem archivierten ZInkCore-Pin `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` 268/268 Hosttests und 47/47 Boardmanifeste. Die gespeicherten acht 0A- und vier Heltec-Transport-Hashes stimmen. |
+| Fairness im freien Kanal | Vier dauerhaft verfügbare Ströme über beide Protokolle und Klassen, unterschiedlich lange Frames und konservative Reservierungen. Über 200 Starts maximal 22 µs virtuelle Wartezeit zwischen Starts je Strom bei einer Testgrenze von 65 µs. Die Airtime-Differenz bleibt je Klasse innerhalb der längsten gemessenen Framezeit in dieser Klasse. Budget-Überholen gesondert geprüft. |
+| Airtime und Ergebnisse unter Mischlast | Seed `0x2ad15eed`, 6.500 virtuelle Schritte und 937 Annahmen mit je genau einem Ergebnis, einschließlich Schluss-Reset. Vor dem Schluss-Reset 71 bestätigt gesendet, 58 unklar und 804 sicher ausgeblieben. Der unabhängige Prüfer wertete 129 aufgezeichnete Intervalle aus. Maximale Fensterbelegung 95/100 µs in Band 0 und 130/130 µs in Band 1. Ein zweiter Test prüft konservative Reservierungen aus einer separaten Abschlusshistorie. |
+| Ressourcen | Statischer Speicher je Manager 4.648 B auf x86_64, 4.488 B für Cortex-M4 und 4.616 B für ESP32-S3. Keine Heap-Allokation. Code- und Stackwerte siehe [Ressourcenbudget](docs/RESOURCE_BUDGET.md#radio-manager-phase-2). |
+
+Reproduktion ab ZephPacket-Repository-Wurzel.
+
+```bash
+cmake -S . -B /tmp/zephpacket-phase2-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-phase2-release
+ctest --test-dir /tmp/zephpacket-phase2-release -V
+cmake -S . -B /tmp/zephpacket-phase2-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS=-Werror -DZEPHPACKET_SANITIZERS=ON
+cmake --build /tmp/zephpacket-phase2-asan
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/zephpacket-phase2-asan --output-on-failure
+cmake -S . -B /tmp/zephpacket-phase2-library -G Ninja -DBUILD_TESTING=OFF \
+  -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-phase2-library
+```
+
+Zur Baseline-Regression den angegebenen ZInkCore-Pin per `git archive` in ein separates temporäres Verzeichnis entpacken und dort `python3 zephcore/scripts/board_manifest.py check` und `python3 tests/run.py run` ausführen. Im bestehenden isolierten Baseline-Buildverzeichnis `sha256sum -c` jeweils mit [0A-Prüfsummen](docs/baseline/zinkcore-artifacts.sha256) und [Heltec-Transport-Prüfsummen](docs/baseline/heltec-v3/artifacts.sha256) aufrufen.
+
+### Offene Integrationsentscheidungen
+
+Am ZInkCore-Pin ruft `zephcore/src/Dispatcher.cpp:618` reguläres TX und den konfigurierbaren `cad.ceiling`-Pfad auf. Der Vorgabewert von 15 s steht in `zephcore/helpers/NodePrefs.h:99`. `zephcore/app/KissModem.cpp:479` ist ein weiterer direkter Aufrufer. `LoRaRadio::txWaitThreadFn` veröffentlicht im Baseline-Pfad den Erfolg vor der RX-Reaktivierung. Der Adapter braucht daher einen nachvollziehbaren IRQ-Endzeitstempel und einen getrennten Ready-Nachweis. `cad.ceiling`, Chip-Timeouts, IRQ-/Reset-Kanten, konfigurierte Bandzuordnung und das Weiterreichen von MeshCore-Logging und Statistiken sind vor dem integrierten Nachweis zu entscheiden. [ADR 0002](docs/adr/0002-gemeinsamer-radio-manager.md)
+
+Die Hosttests belegen MeshCore-TX-Transparenz im Manager. Die Gleichheit des integrierten MeshCore-only-Verhaltens einschließlich konfiguriertem CAD, Companion und Repeater bleibt zu prüfen. Zephyr-Adapter, Live-RX, SX1262-/LR1110-Kandidaten-Smokes, Firmware-Linkerwerte, Stack-Hochwasserstände, Geräte-, Client- und HF-Abnahme stehen aus. Über einen vollständigen Stromverlust gehen flüchtige Aufträge und Ergebnisse verloren. Das Airtime-Konto wird in diesem Fall durch ein volles Beobachtungsfenster Funkruhe konservativ abgesichert. Ein persistentes Journal bleibt eine Option für schnellere Wiederaufnahme. In dieser Etappe gab es keine Funkübertragungen oder Änderungen in produktiven Firmware-Repositories.
 
 ## Arbeitspaket 1B
 
@@ -78,7 +115,7 @@ Die drei Dateien unter [Evaluierung](Evaluierung/README.md) bleiben als Forschun
 | Thema | Termin und Entscheidungskriterium |
 | --- | --- |
 | On-Air-Profil und zulässiger Betrieb | Vor HF-Abnahme. Aktive MeshCore-Konfiguration, erlaubtes SRD-/Amateurfunkprofil, belegte Bandbreite, ERP, Präambel und Rückfall auf Dauer-RX messen. |
-| MeshCore-Integration und Budgetjournal | Vor produktivem TX in Phase 2. Integrationsstelle anhand Baseline belegen. Ausfallsichere Airtime-Abrechnung gegen unabhängige Fensterrechnung prüfen. |
+| MeshCore-Integration und Budgetjournal | Vor produktivem TX den gemeinsamen Pfad im Kandidaten nachweisen. Die konservative Fenster-Neustartsperre ist im Hostkern geprüft. Persistenz für schnellere Wiederaufnahme bleibt optional. |
 | AX.25-Legacy-Interop | 1A setzt sechs Via-Felder, beide reservierten Bits und einen bytegetreuen PID-Escape um. Die Funkinteroperabilität mit unveränderten Peers und Unterstützung weiterer Controls bleiben später zu prüfen. |
 | Dienste auf einem Board | Primär getrennte Heltec BLE-/Wi-Fi-Builds mit gleichzeitigem Zugriff auf beide Protokolle je Haupttransport. USB-Zuordnung und tatsächliche Ressourcen je Board messen. Die kombinierte Variante ist eine spätere Option ohne verpflichtende Abnahme. |
 | XPacket und COM-Bridge | Direkt über USB/Serial qualifizieren. Bridge gesondert nach Clientbedarf, Framing und Latenz bewerten. |

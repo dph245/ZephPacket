@@ -41,6 +41,13 @@ Die Matrix ist der Start des Herkunftsnachweises. **Der Codec und die synthetisc
 | [Vektortests](../tests/rx/test_classify.c), [Fuzz-Harness](../tests/rx/fuzz_rx.c), [Hostbenchmark](../tests/rx/bench_classify.c) | Eigene MIT-Prüfwerkzeuge. Sie verwenden das synthetische Korpus und die Golden-Vektoren aus 1A. Fuzzing mit festem Xorshift32 und bytegenauen Rundlaufprüfungen. Benchmark mit POSIX-Monotonuhr. Keine neue Laufzeitabhängigkeit für die Bibliothek. |
 | [Heltec-Baseline-Fragmente und Messdaten](baseline/heltec-v3/) | Eigene MIT-Kconfig-Fragmente, die den gepinnten ZInkCore-Build konfigurieren. Die App, Module und Blobs bleiben Teil der externen Baseline. Die im Repository abgelegten Auszüge und Hashes stammen aus Offline-Buildmessungen. |
 
+## Herkunft des Radio Managers aus Phase 2
+
+| Dateien | Herkunft und Umsetzung |
+| --- | --- |
+| [API](../include/zephpacket/radio.h), [Manager](../src/radio/radio.c), [Builddefinition](../CMakeLists.txt) | Eigenständige C99-Implementierung unter MIT. Grundlage sind [ADR 0002](adr/0002-gemeinsamer-radio-manager.md) sowie die Architekturabschnitte zum Radio- und Airtime-Vertrag. AX.25 v2.2 §§ 4.4.1 und 6 liefern den Kontext für den späteren Antworttimer. Phase 2 implementiert die ZephPacket-Zeitbasis am Sendeschluss. Der Kern liest keine Protokollfelder und bringt keine neuen Laufzeitabhängigkeiten mit. |
+| [Fake-Radio und Referenzrechnungen](../tests/radio/test_radio.c) | Eigene MIT-Hosttests. Synthetische Zeit- und Fehlerszenarien, Xorshift32 mit Seed `0x2ad15eed`, exakte Intervallüberlappung und lineare Buchungshistorie als unabhängige Sollrechnung. Der MeshCore-TX-Vergleich verwendet geprüfte synthetische Vektoren aus `v1b.1`. Keine externen Mitschnitte. |
+
 ## Nachweis pro Datei, Abhängigkeit und Testdaten
 
 Bei der Aufnahme je Eintrag dokumentieren: Pfad/Version, Ursprung als Eigenentwicklung, Übernahme oder Beobachtung, Rechte/SPDX, Spezifikationsrevision und Abschnitte, Kurzbeschreibung eigener Entscheidungen, Herkunft und Freigabe der Tests, verantwortlicher Review und offene Fragen. Für importierte Datei-/Snippetbestandteile den exakten Commit und die mitgelieferten Notices erfassen. Für externe Beobachtungen nur das erforderliche Verhalten, anonymisierte eigene Mitschnitte oder freigegebene Rohdaten verwenden. Golden-Vektoren aus Spezifikation, mathematisch unabhängigem Prüfer oder eigener Gegenstellenmessung erzeugen und ihre Herkunft kennzeichnen. Implementierung und Testgenerator dürfen nicht dieselbe unüberprüfte Funktion für Sollwerte verwenden.

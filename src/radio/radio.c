@@ -1,0 +1,467 @@
+/* SPDX-License-Identifier: MIT */
+#include "zephpacket/radio.h"
+
+#include <string.h>
+
+enum { SLOT_FREE, SLOT_QUEUED, SLOT_ACTIVE, SLOT_RESULT };
+enum { OP_IDLE, OP_CAD, OP_TX };
+enum {
+    SLOT_COUNT = ZP_RADIO_PROTOCOLS * ZP_RADIO_SLOTS_PER_PROTOCOL,
+    CONTROL_BURST = 2,
+    BUDGET_BYPASSES = 2
+};
+
+static bool valid_profile(const zp_radio_config *config, zp_radio_profile profile)
+{
+    return profile.band < ZP_RADIO_BANDS &&
+           profile.protocols < (1u << ZP_RADIO_PROTOCOLS) &&
+           (!profile.protocols || config->bands[profile.band].limit_us);
+}
+
+static uint32_t bucket_width(zp_radio_band band)
+{
+    return 1u + (band.window_us - 1u) / (ZP_RADIO_AIRTIME_BUCKETS - 1u);
+}
+
+static uint32_t budget_left(const zp_radio *radio)
+{
+    const zp_radio_band band = radio->config.bands[radio->profile.band];
+    if (!band.limit_us || radio->now_us - radio->quiet_since_us < band.window_us)
+        return 0;
+
+    const zp_radio_ledger *ledger = &radio->ledger[radio->profile.band];
+    const uint32_t width = bucket_width(band);
+    const uint64_t epoch = radio->now_us / width;
+    const uint32_t keep = 1u + (band.window_us - 1u) / width;
+    uint32_t used = 0;
+    for (size_t i = 0; i < ZP_RADIO_AIRTIME_BUCKETS; ++i) {
+        if (epoch - ledger->epoch[i] <= keep)
+            used += ledger->charge_us[i];
+    }
+    return band.limit_us - used;
+}
+
+static void charge(zp_radio *radio, uint32_t duration)
+{
+    const zp_radio_band band = radio->config.bands[radio->profile.band];
+    zp_radio_ledger *ledger = &radio->ledger[radio->profile.band];
+    const uint64_t epoch = radio->now_us / bucket_width(band);
+    const size_t index = epoch % ZP_RADIO_AIRTIME_BUCKETS;
+    if (ledger->epoch[index] != epoch) {
+        ledger->epoch[index] = epoch;
+        ledger->charge_us[index] = 0;
+    }
+    ledger->charge_us[index] += duration;
+}
+
+static void finish(zp_radio_slot *slot, zp_radio_outcome outcome, zp_radio_reason reason,
+                   uint32_t charged, uint64_t end_us)
+{
+    slot->result.outcome = outcome;
+    slot->result.reason = reason;
+    slot->result.charged_us = charged;
+    slot->result.end_us = end_us;
+    slot->state = SLOT_RESULT;
+}
+
+static void account_service(zp_radio *radio, uint32_t duration)
+{
+    if (!radio->contested)
+        return;
+    const zp_radio_slot *slot = &radio->slots[radio->active];
+    const bool control = slot->request.priority == ZP_RADIO_CONTROL;
+    const int64_t bound = radio->config.bands[radio->profile.band].limit_us;
+    const int64_t cost = duration;
+    int64_t balance = radio->balance[control] +
+                      (slot->request.protocol == ZP_RADIO_MESHCORE ? cost : -cost);
+    if (balance > bound)
+        balance = bound;
+    if (balance < -bound)
+        balance = -bound;
+    radio->balance[control] = balance;
+}
+
+static void finish_active(zp_radio *radio, zp_radio_outcome outcome, zp_radio_reason reason,
+                          uint32_t charged, uint64_t end_us)
+{
+    zp_radio_slot *slot = &radio->slots[radio->active];
+    account_service(radio, outcome == ZP_RADIO_SENT ? charged : slot->result.reserved_us);
+    finish(slot, outcome, reason, charged, end_us);
+    radio->operation = OP_IDLE;
+}
+
+static void drop_queued(zp_radio *radio, zp_radio_reason reason)
+{
+    for (size_t i = 0; i < SLOT_COUNT; ++i) {
+        if (radio->slots[i].state == SLOT_QUEUED)
+            finish(&radio->slots[i], ZP_RADIO_NOT_SENT, reason, 0, 0);
+    }
+}
+
+static void stop_active(zp_radio *radio, zp_radio_reason reason, bool clock_valid)
+{
+    const bool may_have_sent = radio->operation == OP_TX;
+    const uint32_t reserved = may_have_sent ? radio->slots[radio->active].result.reserved_us : 0;
+    uint64_t confirmed_us;
+    if (!radio->driver.quiesce(radio->context, &confirmed_us))
+        radio->faulted = true;
+    else if (clock_valid && confirmed_us > radio->now_us)
+        radio->now_us = confirmed_us;
+    if (reserved && clock_valid)
+        charge(radio, reserved);
+    finish_active(radio, may_have_sent ? ZP_RADIO_UNKNOWN : ZP_RADIO_NOT_SENT,
+                  reason, reserved, 0);
+    if (radio->faulted)
+        drop_queued(radio, ZP_RADIO_DRIVER_FAULT);
+}
+
+static bool advance(zp_radio *radio, uint64_t now_us)
+{
+    if (radio->faulted)
+        return false;
+    if (now_us < radio->now_us) {
+        if (radio->operation != OP_IDLE)
+            stop_active(radio, ZP_RADIO_CLOCK_FAULT, false);
+        radio->faulted = true;
+        drop_queued(radio, ZP_RADIO_CLOCK_FAULT);
+        return false;
+    }
+    radio->now_us = now_us;
+    return true;
+}
+
+bool zp_radio_init(zp_radio *radio, zp_radio_driver driver, void *context,
+                   zp_radio_config config, zp_radio_profile profile, uint64_t now_us)
+{
+    if (!radio || !driver.claim || !driver.quiesce || !driver.configure || !driver.rx_busy ||
+        !driver.reserve_us || !driver.begin_cad || !driver.begin_tx ||
+        !config.cad_timeout_us || !config.cad_backoff_us || !valid_profile(&config, profile))
+        return false;
+    for (size_t i = 0; i < ZP_RADIO_BANDS; ++i) {
+        if (config.bands[i].limit_us > config.bands[i].window_us)
+            return false;
+    }
+    if (!driver.claim(context))
+        return false;
+
+    memset(radio, 0, sizeof(*radio));
+    radio->driver = driver;
+    radio->context = context;
+    radio->config = config;
+    radio->profile = profile;
+    zp_radio_reset(radio, now_us);
+    return true;
+}
+
+bool zp_radio_faulted(const zp_radio *radio)
+{
+    return radio->faulted;
+}
+
+zp_radio_submit_status zp_radio_submit(zp_radio *radio, zp_radio_request request,
+                                       const uint8_t *frame, size_t length, uint64_t *id)
+{
+    if (!id || !frame || !length || length > ZP_RADIO_MAX_FRAME ||
+        (unsigned)request.protocol >= ZP_RADIO_PROTOCOLS ||
+        (unsigned)request.priority > ZP_RADIO_ADMIN ||
+        (request.deadline_us && (request.deadline_us <= request.earliest_us ||
+                                 request.deadline_us <= radio->now_us)))
+        return ZP_RADIO_INVALID;
+    if (radio->faulted || radio->next_id == UINT64_MAX || radio->token == UINT64_MAX)
+        return ZP_RADIO_OFFLINE;
+    if (!(radio->profile.protocols & (1u << request.protocol)))
+        return ZP_RADIO_DISABLED;
+
+    const size_t first = (size_t)request.protocol * ZP_RADIO_SLOTS_PER_PROTOCOL;
+    const bool control = request.priority == ZP_RADIO_CONTROL;
+    const size_t count = ZP_RADIO_SLOTS_PER_PROTOCOL - (control ? 0u : ZP_RADIO_CONTROL_RESERVE);
+    for (size_t i = 0; i < count; ++i) {
+        const size_t index = control ? ZP_RADIO_SLOTS_PER_PROTOCOL - 1u - i : i;
+        zp_radio_slot *slot = &radio->slots[first + index];
+        if (slot->state != SLOT_FREE)
+            continue;
+        const uint32_t cost = radio->driver.reserve_us(radio->context, length);
+        if (!cost || cost > radio->config.bands[radio->profile.band].limit_us)
+            return ZP_RADIO_IMPOSSIBLE;
+        slot->request = request;
+        slot->result = (zp_radio_result){.id = ++radio->next_id, .tag = request.tag,
+                                        .owner = request.owner, .profile_id = radio->profile.id,
+                                        .reserved_us = cost, .protocol = request.protocol};
+        memcpy(slot->frame, frame, length);
+        slot->length = (uint8_t)length;
+        slot->bypasses = 0;
+        slot->backing_off = false;
+        slot->state = SLOT_QUEUED;
+        *id = slot->result.id;
+        return ZP_RADIO_ACCEPTED;
+    }
+    return ZP_RADIO_FULL;
+}
+
+static bool expired(const zp_radio *radio, const zp_radio_slot *slot)
+{
+    return slot->request.deadline_us && radio->now_us >= slot->request.deadline_us;
+}
+
+static void defer(zp_radio *radio)
+{
+    zp_radio_slot *slot = &radio->slots[radio->active];
+    account_service(radio, slot->result.reserved_us);
+    slot->retry_since_us = radio->now_us;
+    slot->backing_off = true;
+    slot->state = SLOT_QUEUED;
+    radio->operation = OP_IDLE;
+}
+
+static void begin_tx(zp_radio *radio)
+{
+    zp_radio_slot *slot = &radio->slots[radio->active];
+    if (expired(radio, slot)) {
+        finish_active(radio, ZP_RADIO_NOT_SENT, ZP_RADIO_DEADLINE, 0, 0);
+        return;
+    }
+    uint32_t cost = slot->result.reserved_us;
+    if (radio->driver.rx_busy(radio->context) || cost > budget_left(radio)) {
+        defer(radio);
+        return;
+    }
+
+    /* The sole TX entry point. The active slot holds the full reservation.
+     * No later admission can run until this operation settles it.
+     */
+    radio->operation = OP_TX;
+    radio->operation_since_us = radio->now_us;
+    const zp_radio_start status = radio->driver.begin_tx(radio->context, radio->token,
+                                                          slot->frame, slot->length, cost);
+    if (status == ZP_RADIO_START_NO_RF)
+        finish_active(radio, ZP_RADIO_NOT_SENT, ZP_RADIO_TX_FAILED, 0, 0);
+    else if (status != ZP_RADIO_STARTED)
+        stop_active(radio, ZP_RADIO_TX_FAILED, true);
+}
+
+static void handle_event(zp_radio *radio, const zp_radio_event *event)
+{
+    if (!event || event->token != radio->token)
+        return;
+    zp_radio_slot *slot = &radio->slots[radio->active];
+    const uint64_t age = radio->now_us - radio->operation_since_us;
+    if (radio->operation == OP_CAD && age <= radio->config.cad_timeout_us) {
+        if (event->kind == ZP_RADIO_CAD_CLEAR)
+            begin_tx(radio);
+        else if (event->kind == ZP_RADIO_CAD_BUSY)
+            defer(radio);
+        else if (event->kind == ZP_RADIO_CAD_ERROR)
+            stop_active(radio, ZP_RADIO_CAD_FAILED, true);
+    } else if (radio->operation == OP_TX &&
+               age <= (uint64_t)slot->result.reserved_us + radio->config.tx_callback_slack_us) {
+        if (event->kind == ZP_RADIO_TX_DONE) {
+            if (event->airtime_us > slot->result.reserved_us ||
+                event->end_us > radio->now_us || event->end_us <= radio->operation_since_us ||
+                event->end_us - radio->operation_since_us < event->airtime_us) {
+                radio->faulted = true;
+                stop_active(radio, ZP_RADIO_DRIVER_FAULT, true);
+                return;
+            }
+            const uint32_t cost = event->airtime_us ? event->airtime_us : slot->result.reserved_us;
+            slot->result.measured_us = event->airtime_us;
+            charge(radio, cost);
+            finish_active(radio, ZP_RADIO_SENT, ZP_RADIO_COMPLETED, cost,
+                          event->end_us);
+        } else if (event->kind == ZP_RADIO_TX_NO_RF) {
+            finish_active(radio, ZP_RADIO_NOT_SENT, ZP_RADIO_TX_FAILED, 0, 0);
+        } else if (event->kind == ZP_RADIO_TX_UNCERTAIN) {
+            stop_active(radio, ZP_RADIO_TX_FAILED, true);
+        }
+    }
+}
+
+static void expire(zp_radio *radio)
+{
+    if (radio->operation == OP_CAD) {
+        if (expired(radio, &radio->slots[radio->active]))
+            stop_active(radio, ZP_RADIO_DEADLINE, true);
+        else if (radio->now_us - radio->operation_since_us >= radio->config.cad_timeout_us)
+            stop_active(radio, ZP_RADIO_CAD_TIMEOUT, true);
+    } else if (radio->operation == OP_TX) {
+        const uint64_t wait = (uint64_t)radio->slots[radio->active].result.reserved_us +
+                              radio->config.tx_callback_slack_us;
+        if (radio->now_us - radio->operation_since_us >= wait)
+            stop_active(radio, ZP_RADIO_TX_TIMEOUT, true);
+    }
+    for (size_t i = 0; i < SLOT_COUNT; ++i) {
+        zp_radio_slot *slot = &radio->slots[i];
+        if (slot->state == SLOT_QUEUED && expired(radio, slot))
+            finish(slot, ZP_RADIO_NOT_SENT, ZP_RADIO_DEADLINE, 0, 0);
+    }
+}
+
+static bool ready(const zp_radio *radio, const zp_radio_slot *slot)
+{
+    return slot->state == SLOT_QUEUED && radio->now_us >= slot->request.earliest_us &&
+           (!slot->backing_off ||
+            radio->now_us - slot->retry_since_us >= radio->config.cad_backoff_us);
+}
+
+typedef struct {
+    uint8_t oldest[2][ZP_RADIO_PROTOCOLS];
+} candidates;
+
+static uint8_t pick(const zp_radio *radio, const candidates *set, bool *control)
+{
+    const bool has_data = set->oldest[0][0] != SLOT_COUNT || set->oldest[0][1] != SLOT_COUNT;
+    const bool has_control = set->oldest[1][0] != SLOT_COUNT || set->oldest[1][1] != SLOT_COUNT;
+    *control = has_control && (!has_data || radio->control_streak < CONTROL_BURST);
+    const uint8_t mesh = set->oldest[*control][ZP_RADIO_MESHCORE];
+    const uint8_t ax = set->oldest[*control][ZP_RADIO_AX25];
+    if (mesh == SLOT_COUNT || ax == SLOT_COUNT)
+        return mesh != SLOT_COUNT ? mesh : ax;
+    const int64_t balance = radio->balance[*control];
+    return balance < 0 || (!balance && radio->slots[mesh].result.id < radio->slots[ax].result.id)
+           ? mesh : ax;
+}
+
+static void add_candidate(const zp_radio *radio, candidates *set, uint8_t index)
+{
+    const zp_radio_slot *slot = &radio->slots[index];
+    uint8_t *oldest = &set->oldest[slot->request.priority == ZP_RADIO_CONTROL][slot->request.protocol];
+    if (*oldest == SLOT_COUNT || slot->result.id < radio->slots[*oldest].result.id)
+        *oldest = index;
+}
+
+static void schedule(zp_radio *radio)
+{
+    const uint32_t available = budget_left(radio);
+    if (!available || radio->driver.rx_busy(radio->context))
+        return;
+
+    candidates all = {{{SLOT_COUNT, SLOT_COUNT}, {SLOT_COUNT, SLOT_COUNT}}};
+    candidates fitting = all;
+    for (uint8_t i = 0; i < SLOT_COUNT; ++i) {
+        const zp_radio_slot *slot = &radio->slots[i];
+        if (ready(radio, slot)) {
+            add_candidate(radio, &all, i);
+            if (slot->result.reserved_us <= available)
+                add_candidate(radio, &fitting, i);
+        }
+    }
+    bool control;
+    uint8_t index = pick(radio, &all, &control);
+    if (index == SLOT_COUNT)
+        return;
+    zp_radio_slot *preferred = &radio->slots[index];
+    if (preferred->result.reserved_us > available) {
+        if (preferred->bypasses >= BUDGET_BYPASSES)
+            return;
+        index = pick(radio, &fitting, &control);
+        if (index == SLOT_COUNT)
+            return;
+        ++preferred->bypasses;
+    }
+    if (radio->token == UINT64_MAX) {
+        radio->faulted = true;
+        drop_queued(radio, ZP_RADIO_DRIVER_FAULT);
+        return;
+    }
+
+    zp_radio_slot *slot = &radio->slots[index];
+    /* A failed access attempt also consumes a scheduling turn. This cost
+     * affects arbitration only. The ledger records RF airtime separately.
+     */
+    const uint8_t peer = (uint8_t)(1u - (unsigned)slot->request.protocol);
+    radio->contested = all.oldest[control][peer] != SLOT_COUNT;
+    if (!control)
+        radio->control_streak = 0;
+    else if (radio->control_streak < CONTROL_BURST)
+        ++radio->control_streak;
+
+    radio->active = index;
+    radio->operation = OP_CAD;
+    radio->operation_since_us = radio->now_us;
+    slot->state = SLOT_ACTIVE;
+    if (!radio->driver.begin_cad(radio->context, ++radio->token))
+        stop_active(radio, ZP_RADIO_CAD_FAILED, true);
+}
+
+void zp_radio_step(zp_radio *radio, uint64_t now_us, const zp_radio_event *event)
+{
+    if (!advance(radio, now_us))
+        return;
+    const bool was_idle = radio->operation == OP_IDLE;
+    if (!was_idle)
+        handle_event(radio, event);
+    expire(radio);
+    if (!radio->faulted && was_idle)
+        schedule(radio);
+}
+
+void zp_radio_disconnect(zp_radio *radio, uint64_t now_us, uint32_t owner)
+{
+    if (!advance(radio, now_us))
+        return;
+    for (size_t i = 0; i < SLOT_COUNT; ++i) {
+        zp_radio_slot *slot = &radio->slots[i];
+        if (slot->request.owner == owner && slot->state == SLOT_QUEUED)
+            finish(slot, ZP_RADIO_NOT_SENT, ZP_RADIO_DISCONNECTED, 0, 0);
+    }
+    if (radio->operation != OP_IDLE && radio->slots[radio->active].request.owner == owner)
+        stop_active(radio, ZP_RADIO_DISCONNECTED, true);
+}
+
+bool zp_radio_set_profile(zp_radio *radio, uint64_t now_us, zp_radio_profile profile)
+{
+    if (!advance(radio, now_us) || radio->operation != OP_IDLE ||
+        !valid_profile(&radio->config, profile) || radio->driver.rx_busy(radio->context))
+        return false;
+    if (radio->profile.id == profile.id && radio->profile.band == profile.band &&
+        radio->profile.protocols == profile.protocols)
+        return true;
+    drop_queued(radio, ZP_RADIO_PROFILE_CHANGED);
+    radio->balance[0] = 0;
+    radio->balance[1] = 0;
+    radio->control_streak = 0;
+    if (!radio->driver.configure(radio->context, profile)) {
+        radio->faulted = true;
+        return false;
+    }
+    radio->profile = profile;
+    return true;
+}
+
+bool zp_radio_reset(zp_radio *radio, uint64_t now_us)
+{
+    if (radio->operation != OP_IDLE) {
+        const bool may_have_sent = radio->operation == OP_TX;
+        const uint32_t cost = may_have_sent ? radio->slots[radio->active].result.reserved_us : 0;
+        finish_active(radio, may_have_sent ? ZP_RADIO_UNKNOWN : ZP_RADIO_NOT_SENT,
+                      ZP_RADIO_RESET, cost, 0);
+    }
+    drop_queued(radio, ZP_RADIO_RESET);
+    uint64_t confirmed_us;
+    radio->faulted = !radio->driver.quiesce(radio->context, &confirmed_us) ||
+                     !radio->driver.configure(radio->context, radio->profile);
+    if (radio->faulted)
+        return false;
+
+    memset(radio->ledger, 0, sizeof(radio->ledger));
+    radio->balance[0] = 0;
+    radio->balance[1] = 0;
+    radio->control_streak = 0;
+    radio->now_us = confirmed_us > now_us ? confirmed_us : now_us;
+    radio->quiet_since_us = radio->now_us;
+    return true;
+}
+
+bool zp_radio_take_result(zp_radio *radio, zp_radio_result *result)
+{
+    if (!result)
+        return false;
+    for (size_t i = 0; i < SLOT_COUNT; ++i) {
+        zp_radio_slot *slot = &radio->slots[i];
+        if (slot->state == SLOT_RESULT) {
+            *result = slot->result;
+            slot->state = SLOT_FREE;
+            return true;
+        }
+    }
+    return false;
+}

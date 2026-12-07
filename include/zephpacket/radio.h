@@ -1,0 +1,191 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef ZEPHPACKET_RADIO_H
+#define ZEPHPACKET_RADIO_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+    ZP_RADIO_PROTOCOLS = 2,
+    ZP_RADIO_BANDS = 2,
+    ZP_RADIO_SLOTS_PER_PROTOCOL = 4,
+    ZP_RADIO_CONTROL_RESERVE = 1,
+    ZP_RADIO_MAX_FRAME = 255,
+    ZP_RADIO_AIRTIME_BUCKETS = 64
+};
+
+typedef enum { ZP_RADIO_MESHCORE, ZP_RADIO_AX25 } zp_radio_protocol;
+typedef enum { ZP_RADIO_DATA, ZP_RADIO_CONTROL, ZP_RADIO_ADMIN } zp_radio_class;
+
+typedef struct {
+    uint32_t id;
+    uint8_t band;
+    uint8_t protocols; /* Bitmask indexed by zp_radio_protocol, zero disables TX. */
+} zp_radio_profile;
+
+typedef struct {
+    uint32_t window_us;
+    uint32_t limit_us;
+} zp_radio_band;
+
+typedef struct {
+    zp_radio_band bands[ZP_RADIO_BANDS];
+    uint32_t cad_timeout_us;
+    uint32_t cad_backoff_us;
+    uint32_t tx_callback_slack_us;
+} zp_radio_config;
+
+typedef enum {
+    ZP_RADIO_STARTED,
+    ZP_RADIO_START_NO_RF,
+    ZP_RADIO_START_UNCERTAIN
+} zp_radio_start;
+
+typedef struct {
+    /* Exclusive lifetime claim for this chip, enforced by the adapter. */
+    bool (*claim)(void *context);
+    /* Success proves no pending command can radiate and establishes an idle
+     * radio. Report when that was confirmed in the executor's time domain.
+     */
+    bool (*quiesce)(void *context, uint64_t *confirmed_us);
+    bool (*configure)(void *context, zp_radio_profile profile); /* Must not transmit. */
+    bool (*rx_busy)(void *context); /* Includes RX re-arm and a driver that is not ready. */
+    /* Pure estimate of an upper bound on modulation for this profile and length. */
+    uint32_t (*reserve_us)(void *context, size_t length);
+    bool (*begin_cad)(void *context, uint64_t token);
+    zp_radio_start (*begin_tx)(void *context, uint64_t token,
+                               const uint8_t *frame, size_t length, uint32_t reserve_us);
+} zp_radio_driver;
+
+typedef enum {
+    ZP_RADIO_CAD_CLEAR,
+    ZP_RADIO_CAD_BUSY,
+    ZP_RADIO_CAD_ERROR,
+    ZP_RADIO_TX_DONE,
+    ZP_RADIO_TX_NO_RF,
+    ZP_RADIO_TX_UNCERTAIN
+} zp_radio_event_kind;
+
+typedef struct {
+    zp_radio_event_kind kind;
+    uint64_t token;
+    uint64_t end_us; /* Driver-observed RF end, only for TX_DONE. */
+    uint32_t airtime_us; /* For TX_DONE, zero when modulation duration was not measured. */
+} zp_radio_event;
+
+typedef struct {
+    zp_radio_protocol protocol;
+    zp_radio_class priority;
+    uint32_t owner;
+    uint64_t tag;
+    uint64_t earliest_us;
+    uint64_t deadline_us; /* Exclusive TX-start deadline, zero means none. */
+} zp_radio_request;
+
+typedef enum {
+    ZP_RADIO_ACCEPTED,
+    ZP_RADIO_INVALID,
+    ZP_RADIO_DISABLED,
+    ZP_RADIO_FULL,
+    ZP_RADIO_IMPOSSIBLE,
+    ZP_RADIO_OFFLINE
+} zp_radio_submit_status;
+
+typedef enum { ZP_RADIO_SENT, ZP_RADIO_NOT_SENT, ZP_RADIO_UNKNOWN } zp_radio_outcome;
+typedef enum {
+    ZP_RADIO_COMPLETED,
+    ZP_RADIO_DEADLINE,
+    ZP_RADIO_DISCONNECTED,
+    ZP_RADIO_PROFILE_CHANGED,
+    ZP_RADIO_RESET,
+    ZP_RADIO_CLOCK_FAULT,
+    ZP_RADIO_CAD_FAILED,
+    ZP_RADIO_CAD_TIMEOUT,
+    ZP_RADIO_TX_FAILED,
+    ZP_RADIO_TX_TIMEOUT,
+    ZP_RADIO_DRIVER_FAULT
+} zp_radio_reason;
+
+typedef struct {
+    uint64_t id;
+    uint64_t tag;
+    uint64_t end_us; /* Valid only for SENT, in the current monotonic time domain. */
+    uint32_t owner;
+    uint32_t profile_id;
+    uint32_t reserved_us;
+    uint32_t charged_us;
+    uint32_t measured_us;
+    zp_radio_protocol protocol;
+    zp_radio_outcome outcome;
+    zp_radio_reason reason;
+} zp_radio_result;
+
+/* Static storage. Callers must not edit fields, copy, or move an initialized manager. */
+typedef struct {
+    zp_radio_request request;
+    zp_radio_result result;
+    uint64_t retry_since_us;
+    uint8_t frame[ZP_RADIO_MAX_FRAME];
+    uint8_t length;
+    uint8_t state;
+    uint8_t bypasses;
+    bool backing_off;
+} zp_radio_slot;
+
+typedef struct {
+    uint64_t epoch[ZP_RADIO_AIRTIME_BUCKETS];
+    uint32_t charge_us[ZP_RADIO_AIRTIME_BUCKETS];
+} zp_radio_ledger;
+
+typedef struct {
+    zp_radio_driver driver;
+    void *context;
+    zp_radio_config config;
+    zp_radio_profile profile;
+    zp_radio_slot slots[ZP_RADIO_PROTOCOLS * ZP_RADIO_SLOTS_PER_PROTOCOL];
+    zp_radio_ledger ledger[ZP_RADIO_BANDS];
+    int64_t balance[2];
+    uint64_t now_us;
+    uint64_t quiet_since_us;
+    uint64_t next_id;
+    uint64_t token;
+    uint64_t operation_since_us;
+    uint8_t active;
+    uint8_t operation;
+    uint8_t control_streak;
+    bool contested;
+    bool faulted;
+} zp_radio;
+
+/* Call from a single executor. The driver reports events to it without reentry.
+ * TX_DONE, TX_NO_RF, CAD_CLEAR and CAD_BUSY end their corresponding driver
+ * operation. TX_DONE/NO_RF and START_NO_RF prove that no more RF can follow
+ * for that token, including when a TX callback is late.
+ * The driver must enforce the reserved upper bound even without a completion.
+ * init requires unused storage. On false no claim was taken. On true, check
+ * fault status. Initialization always starts with conservative restart admission.
+ */
+bool zp_radio_init(zp_radio *radio, zp_radio_driver driver, void *context,
+                   zp_radio_config config, zp_radio_profile profile, uint64_t now_us);
+bool zp_radio_faulted(const zp_radio *radio);
+/* Uses the time last supplied to the executor. The accepted bytes are copied. */
+zp_radio_submit_status zp_radio_submit(zp_radio *radio, zp_radio_request request,
+                                       const uint8_t *frame, size_t length, uint64_t *id);
+/* Pump on events and when deadlines, timeouts, backoff or budget can become
+ * due. After an operation ends, drain results and pump again to select work.
+ */
+void zp_radio_step(zp_radio *radio, uint64_t now_us, const zp_radio_event *event);
+void zp_radio_disconnect(zp_radio *radio, uint64_t now_us, uint32_t owner);
+/* Reconfigure only with an idle radio. Both band ledgers retain their history. */
+bool zp_radio_set_profile(zp_radio *radio, uint64_t now_us, zp_radio_profile profile);
+/* Quiesce first, then restart the full observation-window guard in the new time domain.
+ * Outstanding results remain available. Driver tokens and request IDs are preserved.
+ */
+bool zp_radio_reset(zp_radio *radio, uint64_t now_us);
+/* The executor must drain independently of host delivery. A pending result counts
+ * against the pool until taken, and a disconnected host need not receive it.
+ */
+bool zp_radio_take_result(zp_radio *radio, zp_radio_result *result);
+
+#endif

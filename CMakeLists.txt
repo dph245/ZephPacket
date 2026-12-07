@@ -30,6 +30,17 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(zephpacket_rx PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 endif()
 
+add_library(zephpacket_radio STATIC src/radio/radio.c)
+target_include_directories(zephpacket_radio PUBLIC include)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(zephpacket_radio PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+if(ZEPHPACKET_SANITIZERS)
+    target_compile_options(zephpacket_radio PUBLIC -fsanitize=address,undefined
+                           -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    target_link_options(zephpacket_radio PUBLIC -fsanitize=address,undefined)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -54,4 +65,11 @@ if(BUILD_TESTING)
     add_test(NAME mesh_vectors
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rx/mesh_vectors.py"
                 --check)
+
+    add_executable(test_radio tests/radio/test_radio.c)
+    target_link_libraries(test_radio PRIVATE zephpacket_radio)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_radio PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+    endif()
+    add_test(NAME test_radio COMMAND test_radio)
 endif()

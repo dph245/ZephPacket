@@ -29,6 +29,12 @@ Vergleiche MeshCore-only und Dual bei gleicher Funk-/Verkehrskonfiguration. Simu
 
 Für RF-Koexistenz pro SX1262- und LR1110-Board die 8- und 32-Symbol-Präambel im jeweils abgestimmten Profil in beide Richtungen prüfen. Continuous RX ist Ausgangspunkt. RX-Duty erst nach separat bestandener Messung freigeben. Messgrößen sind Zustellungen gegenüber gesendeten Versuchen, CAD-/Queue-/Budgetwartezeit, p50/p95/p99-Latenzen, echte Airtime, Link-RTT, ACK-/Retry-Raten, Forwarding, RSSI/SNR und Energie. Lastdauer, Zahl der Wiederholungen und Akzeptanzschwellen vor dem Versuch festschreiben. Keine beobachtete Abweichung ist zunächst ein endliches Versuchsergebnis. [Ausgangsbefund und RF-Matrix](../Evaluierung/abnahme.md)
 
+### Fairness und Airtime-Prüfung im Fake-Radio
+
+Die Phase-2-Hostgrenze für den freien Kanal beträgt 65 µs virtuelle Zeit zwischen Starts eines durchgehend bereiten Stroms. Der Test hält Daten und Kontrolle beider Protokolle verfügbar, verwendet gemessene Dauern von 1, 2, 2 und 5 µs bei Reservierungen bis 9 µs und lässt CAD ohne Zeitfortschritt abschließen. Unter Budgetdruck prüft ein separater Fall, dass ein langer Auftrag höchstens zweimal überholt wird, solange er der bevorzugte Auftrag bleibt. Die spätere Bediengrenze für echte Profile hängt von Modulationsdauer, CAD-Zeit, RX und verfügbarer Airtime ab.
+
+Die Referenz summiert die exakten Überlappungen der Fake-RF-Intervalle an allen Start- und Endpunkten sowie deren Verschiebungen um eine Fensterlänge. Ein absichtlich verletzender Grenzfall prüft, dass ein Überschreiten über zwei gleich ausgerichtete Blöcke erkannt wird. Eine zweite, lineare Historie prüft bei jedem Start, ob die neue volle Reservierung zusammen mit konservativen Buchungen aus dem laufenden Fenster unter dem Limit bleibt. Diese Prüfungen greifen weder auf die Manager-Historie noch auf seine Abschnittsberechnung zu. [Testquelltext](../tests/radio/test_radio.c)
+
 ## Anwendungen und Transporte
 
 - **MeshCore:** vorhandene Companion-App mit denselben Kernabläufen über BLE, USB und auf Heltec separat über Wi-Fi. Connect, Subscribe, Nachrichten, Kontakte, Einstellungen, Disconnect, Neustart und gleichzeitiger AX.25-Verkehr. Repeater-Regressionsfälle prüfen gültiges Routing und unveränderte Firmware-Gegenstellen.
