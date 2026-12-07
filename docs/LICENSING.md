@@ -50,6 +50,8 @@ Die Matrix ist der Start des Herkunftsnachweises. **Der Codec und die synthetisc
 
 Die Review-Nacharbeit an denselben MIT-Dateien leitet Deadline, IRQ-Erfassung, Kontrollvorrang und Konfigurationswiederherstellung aus dem aktualisierten [ZephPacket-Radiovertrag](ARCHITECTURE.md#hardwareunabhängiger-stand-in-phase-2) ab. Die neuen Prüffälle verwenden synthetische virtuelle Zeiten und denselben Fake-Treiber.
 
+Die zweite Nacharbeit ergänzt in denselben MIT-Dateien die TX-Abschlussmatrix, CAD-Dauergrenzen und die Grenze der IRQ-Weckung. Die Fälle leiten sich aus dem internen Review und dem [Treibervertrag](../include/zephpacket/radio.h) ab. AX.25 v2.2 §§ 4.4.1 und 6 liefern weiterhin den Kontext für T1. Alle zusätzlichen Zeitstempel und Fehler sind synthetisch.
+
 ## Nachweis pro Datei, Abhängigkeit und Testdaten
 
 Bei der Aufnahme je Eintrag dokumentieren: Pfad/Version, Ursprung als Eigenentwicklung, Übernahme oder Beobachtung, Rechte/SPDX, Spezifikationsrevision und Abschnitte, Kurzbeschreibung eigener Entscheidungen, Herkunft und Freigabe der Tests, verantwortlicher Review und offene Fragen. Für importierte Datei-/Snippetbestandteile den exakten Commit und die mitgelieferten Notices erfassen. Für externe Beobachtungen nur das erforderliche Verhalten, anonymisierte eigene Mitschnitte oder freigegebene Rohdaten verwenden. Golden-Vektoren aus Spezifikation, mathematisch unabhängigem Prüfer oder eigener Gegenstellenmessung erzeugen und ihre Herkunft kennzeichnen. Implementierung und Testgenerator dürfen nicht dieselbe unüberprüfte Funktion für Sollwerte verwenden.

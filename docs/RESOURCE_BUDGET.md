@@ -31,11 +31,11 @@ Ein Manager enthält acht Auftragsplätze mit je 255 B Nutzdatenpuffer, zwei Ban
 
 | Ziel / Compiler | `sizeof(zp_radio)` | Auftragsplatz | GNU-`size` Textgruppe des Objekts | Größter gemeldeter Stackframe |
 | --- | ---: | ---: | ---: | ---: |
-| Linux x86_64, GCC 14.2.0 | 4.664 B | 368 B | 5.169 B | 80 B, auch dynamisch begrenzt |
-| Cortex-M4/Thumb, Zephyr SDK 1.0.1, GCC 14.3.0 | 4.496 B | 352 B | 4.004 B | 120 B statisch |
-| ESP32-S3/Xtensa, Zephyr SDK 1.0.1, GCC 14.3.0 | 4.624 B | 368 B | 4.172 B | 112 B statisch |
+| Linux x86_64, GCC 14.2.0 | 4.672 B | 368 B | 5.759 B | 96 B statisch |
+| Cortex-M4/Thumb, Zephyr SDK 1.0.1, GCC 14.3.0 | 4.504 B | 352 B | 4.308 B | 128 B statisch |
+| ESP32-S3/Xtensa, Zephyr SDK 1.0.1, GCC 14.3.0 | 4.632 B | 368 B | 4.522 B | 112 B statisch |
 
-Gegenüber dem reviewten Commit `b92f538` wächst der Manager je Instanz um 16 B auf x86_64 und um jeweils 8 B auf beiden MCU-Zielen. Auftragsplätze und Bandkonten behalten ihre Größe. Die synchronisierte IRQ-Ablage liegt beim Adapter. Der Manager hält beim Abholen einen Ereignisdatensatz auf dem Stack.
+Gegenüber `8782a56` kosten die beiden CAD-Dauergrenzen auf allen drei Zielen je 8 B pro Instanz. Die Textgruppe wächst auf x86_64 um 590 B, auf Cortex-M4 um 304 B und auf ESP32-S3 um 350 B. Auftragsplätze und Bandkonten behalten ihre Größe. Die synchronisierte IRQ-Ablage liegt beim Adapter. Der Manager hält beim Abholen einen Ereignisdatensatz auf dem Stack.
 
 Einzelobjekt `radio.o` mit `gcc -Os -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Werror -fstack-usage -ffunction-sections -fdata-sections -I include -c src/radio/radio.c -o radio.o`, für Cortex-M4 zusätzlich `-mcpu=cortex-m4 -mthumb`. Die Größe der Typen stammt aus separat kompilierten Symbolen mit Arraylänge `sizeof(Typ)`, gelesen per `nm -S --radix=d`. `size radio.o` meldete für `.data` und `.bss` jeweils null. Stackframes stammen aus der jeweiligen `.su`-Datei. Gesamtstack des Executors, Treiberaufrufe und I/O-Puffer sowie tatsächlich gelinkter Flash- und RAM-Bedarf sind erst am Firmware-Kandidaten messbar.
 

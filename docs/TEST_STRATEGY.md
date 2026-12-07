@@ -37,6 +37,18 @@ Die Referenz summiert die exakten Überlappungen der Fake-RF-Intervalle an allen
 
 Die Review-Regressionen variieren den physischen Start um die exklusive Deadline, prüfen einen rechtzeitig erfassten Abschluss bei verzögerter Verarbeitung und tauschen die Protokolle beim Kontrollvorrang unter Budgetdruck. Der Budgetfall umfasst einen zu großen Kontrollframe, einen ohne Frist, den frühesten passenden Kontrollframe, einen weiteren wartenden Kontrollframe und das Wiederanlaufen des langen Datenauftrags nach ausreichend freiem Budget. Konfigurationsfehler werden beim Initialisieren, beim Profilwechsel nach simulierter Teilkonfiguration und beim Reset mit aktivem und wartendem TX injiziert. Die Tests prüfen die Wiederfreigabe exakt ab Ablauf des Fensters nach bestätigter Funkruhe.
 
+Die TX-Abschlussmatrix kombiniert Timeout, Disconnect des Eigentümers und eines anderen Hosts, erfolgreichen und fehlgeschlagenen Reset sowie Profilwechselversuch während TX mit acht Treiberbefunden. Sie prüft Terminalstatus, Zeitstempel, gemessene und gebuchte Airtime, Anzahl der Funkstoppversuche und Fehlerzustand. Weitere Fälle prüfen einen erfassten Negativbeleg bei unsicherer Startrückgabe und ausstehende TX-Ergebnisse beim Uhrenrücksprung sowie beim expliziten Wechsel auf eine numerisch höhere Zeitbasis. Der CAD-Budgettest prüft die exklusive Frist bei Mindest- und verfügbarer Höchstdauer, den ersten zulässigen Tick und die einmalige Zusatzchance mit vertauschten Protokollrollen.
+
+### IRQ-Weckpfad in Zephyr
+
+Für SX1262 und LR1110 die konfigurierte Zeitquelle, Timer-Rundung auf Zephyr-Ticks und den tatsächlichen Weckpfad bis zum Radio-Executor belegen. Ein Trace muss Dispatch, inklusive IRQ-Grenze, gegebenenfalls IRQ-Erfassung und Veröffentlichung, Timer-Weckung, Executor-Poll und Terminalergebnis getrennt zeigen. Drei Fälle sind verpflichtend:
+
+1. Der Timer weckt den Executor zuerst an der Grenze. Die Entscheidung bleibt offen.
+2. Der IRQ wird am letzten zulässigen Tick erfasst. Der spätere Executor-Poll übernimmt das physische TX-Ende auch ohne IRQ-Benachrichtigung.
+3. Der IRQ fehlt. Der konfigurierte Weckpfad löst einen weiteren Executor-Poll strikt nach der Grenze aus und der Manager meldet einmalig Timeout mit voller Reservierung.
+
+Der Fake-Radio-Test prüft die Aufrufreihenfolge und einen um einen Tick verspäteten IRQ. Der Zephyr-Nachweis muss zeigen, dass der konkrete Timer und Weckpfad den Post-Grenz-Poll unter der vorgesehenen Zephyr-Tickauflösung auslösen. [Treibervertrag](../include/zephpacket/radio.h)
+
 ## Anwendungen und Transporte
 
 - **MeshCore:** vorhandene Companion-App mit denselben Kernabläufen über BLE, USB und auf Heltec separat über Wi-Fi. Connect, Subscribe, Nachrichten, Kontakte, Einstellungen, Disconnect, Neustart und gleichzeitiger AX.25-Verkehr. Repeater-Regressionsfälle prüfen gültiges Routing und unveränderte Firmware-Gegenstellen.

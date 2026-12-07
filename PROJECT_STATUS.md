@@ -1,11 +1,42 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Baseline 0A sowie Arbeitspakete 1A und 1B sind freigegeben. Phase 2 ist in Arbeit.** Die vier Review-Befunde zum hardwareunabhängigen Radio Manager sind umgesetzt und im Fake-Radio geprüft. Der Stand liegt zur erneuten unabhängigen Review vor. [Roadmap](ROADMAP.md)
+Stand 7. Dezember 2026. **Baseline 0A sowie Arbeitspakete 1A und 1B sind freigegeben. Phase 2 ist in Arbeit.** Die zweite Review-Nacharbeit am hardwareunabhängigen Radio Manager ist umgesetzt und im Fake-Radio geprüft. Der tatsächliche Zephyr-Weckpfad ist Teil des späteren Integrationsnachweises. [Roadmap](ROADMAP.md)
 
 ## Wiedereinstieg
 
-1. **Phase 2 fortsetzen:** Den Hoststand erneut unabhängig reviewen. Im anschließenden Integrationsschritt den isolierten Zephyr-Adapter gegen Baseline 0A entwerfen. Für SX1262 und LR1110 Startlatenz, synchronisierte IRQ-Erfassung sowie Besitz und TX/CAD-Ereignisse nachweisen, `cad.ceiling` abklären und vorhandene TX-Aufrufer sowie Funk-Konfigurationspfade auf den Manager führen. Am RX-Eingang positive PHY-Integrität und eindeutige 1B-Klasse für Dual Mode nachweisen. Beim MeshCore-only-Profil den bisherigen Decoder-, Logging- und Statistikpfad als Vergleich einbeziehen.
+1. **Phase 2 fortsetzen:** Im Integrationsschritt den isolierten Zephyr-Adapter gegen Baseline 0A entwerfen. Für SX1262 und LR1110 Startlatenz, CAD-Grenzen, synchronisierte IRQ-Erfassung, tatsächliche Executor-Weckung nach der inklusiven IRQ-Grenze sowie Besitz und TX/CAD-Ereignisse nachweisen. `cad.ceiling` abklären und vorhandene TX-Aufrufer sowie Funk-Konfigurationspfade auf den Manager führen. Am RX-Eingang positive PHY-Integrität und eindeutige 1B-Klasse für Dual Mode nachweisen. Beim MeshCore-only-Profil den bisherigen Decoder-, Logging- und Statistikpfad als Vergleich einbeziehen. [IRQ-Nachweis](docs/TEST_STRATEGY.md#irq-weckpfad-in-zephyr)
 2. In Phase 3 die getrennten Heltec-Baselines als Vergleich für die primären Dual-Companion-Profile verwenden und die MeshCore-Clientverträge, gleichzeitige AX.25-Nutzung und Laufzeitreserven prüfen. [Roadmap](ROADMAP.md) · [Buildmatrix](docs/RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+
+## Phase 2 – Zweite Review-Nacharbeit
+
+Ausgangspunkt ist der unabhängig nachgeprüfte Commit `8782a56adef4bdbe010047b96f930d30f5434ed3`. Die Nachprüfung bestätigte die Behebung der physischen TX-Startfrist und die konservative Airtime-Abrechnung. Die folgenden Änderungen liegen auf `codex/phase2-radio-review`. [Treibervertrag](include/zephpacket/radio.h) · [Dauerhafte Regressionen](tests/radio/test_radio.c)
+
+| Prüfbereich | Ergebnis im Hostmodell |
+| --- | --- |
+| Aktiver TX, gleiche Zeitbasis | Die Matrix prüft 48 Kombinationen aus sechs Auslösern und acht Befunden. Erfasste, gültige Datensätze gewinnen vor Timeout, Disconnect und Reset. Der Profilwechsel bleibt bei aktivem TX abgewiesen. Fehlgeschlagene Funkruhe beim Reset erhält ein bereits bestätigtes TX-Ergebnis und sperrt weitere Starts. Unsicherer Start mit bereits erfasstem Negativbeleg endet ohne Airtime-Buchung. |
+| Aktiver TX, Zeitdomänenwechsel | Uhrenrücksprung über den Executor, rückwärts datierter Reset und expliziter Reset mit numerisch höherer Zeit geprüft. Ein noch aktiver TX endet unklar mit voller Reservierung. Bereits feststehende Ergebnisse behalten Status und Kosten, ihr T1-Bezugspunkt verfällt. Die Wiederaufnahme wartet ein volles Beobachtungsfenster ab Funkruhe. |
+| CAD-Auswahl unter Budgetdruck | Fristen auf der Summe aus CAD-Mindestdauer und Startlatenz scheiden aus. Bei verfügbarer CAD-Obergrenze scheidet auch deren exklusive Gleichheitsgrenze aus. Beide Protokollrollen erhalten den ersten ausreichenden Tick, höchstens eine zusätzliche Chance und anschließend den zuvor budgetblockierten langen Auftrag. |
+| Inklusive IRQ-Grenze | Timer zuerst auf der Grenze, rechtzeitig erfasster IRQ auf dem letzten Tick, später IRQ und fehlender IRQ geprüft. Ein Post-Grenz-Poll am Folgetick entscheidet ohne weitere IRQ-Benachrichtigung. Bei fehlendem darstellbarem Folgetick unterbleibt der TX-Start. Der reale Zephyr-Weckpfad bleibt ein verpflichtender Integrationsnachweis. [Prüfkriterien](docs/TEST_STRATEGY.md#irq-weckpfad-in-zephyr) |
+
+Auf Linux x86_64 mit GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1 und Python 3.13.5 bestanden Release und separater ASan/UBSan-Build jeweils **6/6 CTest** einschließlich Codec, Klassifikation, Golden-Vektoren und deterministischem RX-Fuzzing. LeakSanitizer war deaktiviert. Der Bibliotheksbuild mit `BUILD_TESTING=OFF` bestand separat. Die 23 MeshCore-TX-Vektoren blieben byte- und zeitgleich. Der Mischlasttest mit Seed `0x2ad15eed` ergab **934 Annahmen mit je einem Terminalergebnis**, davon vor dem Schluss-Reset 72 gesendet, 57 unklar und 801 sicher ausgeblieben. Die unabhängige Rechnung über 129 RF-Intervalle ergab **95/100 µs** und **130/130 µs** maximale Belegung. Die separate lineare Buchungshistorie bestätigte die Admission bei jedem Start. Die maximale Wartezeit im freien Kanal betrug 22 µs bei einer Grenze von 65 µs.
+
+Die Baseline-Regression auf dem archivierten ZInkCore-Pin `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` ergab erneut **268/268 Hosttests**, **47/47 Manifeste** und **12/12 gespeicherte Image-Hashes**. Die Objektmessung für x86_64, Cortex-M4 und ESP32-S3 ergab jeweils 8 B zusätzlichen Speicher pro Manager. [Messwerte und Befehle](docs/RESOURCE_BUDGET.md#radio-manager-phase-2)
+
+```bash
+cmake -S . -B /tmp/zephpacket-followup-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-followup-release
+ctest --test-dir /tmp/zephpacket-followup-release -V
+cmake -S . -B /tmp/zephpacket-followup-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS=-Werror -DZEPHPACKET_SANITIZERS=ON
+cmake --build /tmp/zephpacket-followup-asan
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/zephpacket-followup-asan --output-on-failure
+cmake -S . -B /tmp/zephpacket-followup-library -G Ninja -DBUILD_TESTING=OFF \
+  -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-followup-library
+```
+
+Für ZInkCore den Pin per `git archive` isolieren, dort `python3 zephcore/scripts/board_manifest.py check` und `python3 tests/run.py run` ausführen und im isolierten 0A-Buildverzeichnis beide [Hashlisten](docs/baseline/README.md#heltec-v3-transport-baselines) mit `sha256sum -c` prüfen. Der Umfang dieser Nacharbeit war Host-, Objekt- und Offline-Baseline-Abnahme. Zephyr-Integration, Kandidaten-Firmware, Geräte-, HF- und Anwenderabnahme wurden in dieser Etappe nicht ausgeführt.
 
 ## Phase 2 – Review-Nacharbeit
 

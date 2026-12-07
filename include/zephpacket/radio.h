@@ -57,6 +57,12 @@ typedef struct {
     /* Pure estimate of an upper bound on modulation for this profile and length. */
     uint32_t (*reserve_us)(void *context, size_t length);
     bool (*begin_cad)(void *context, uint64_t token);
+    /* Bounds from CAD dispatch to processing CAD_CLEAR by the executor,
+     * valid for all supported profiles. Zero minimum is a trivial bound.
+     * Zero maximum means no upper bound is available.
+     */
+    uint32_t min_cad_us;
+    uint32_t max_cad_us;
     /* Bound from the executor's TX dispatch timestamp to physical RF start,
      * including handoff, bus and chip latency. Zero means no elapsed tick.
      * The deadline is absolute and exclusive, zero means none. At the final
@@ -71,8 +77,12 @@ typedef struct {
     /* Nonblocking, synchronized take of a terminal TX record for this token.
      * Publish at IRQ capture, ahead of any deferred notification. When polled
      * after the capture cutoff, a record captured by that cutoff must already
-     * be visible. Leave captures newer than through_us pending. Discard old
-     * tokens without hiding the current record.
+     * be visible. The cutoff is inclusive: dispatch + max_tx_start_latency_us
+     * + reserve_us + tx_irq_slack_us. While TX is pending, guarantee an executor
+     * wake strictly after that cutoff (at least cutoff + 1 in this clock),
+     * even if a timer ran at the cutoff and no IRQ notification arrives.
+     * Leave captures newer than through_us pending. Discard old tokens without
+     * hiding the current record.
      */
     bool (*take_tx_event)(void *context, uint64_t token, uint64_t through_us, zp_radio_event *event);
 } zp_radio_driver;
@@ -132,7 +142,7 @@ typedef enum {
 typedef struct {
     uint64_t id;
     uint64_t tag;
-    uint64_t end_us; /* Valid only for SENT, in the current monotonic time domain. */
+    uint64_t end_us; /* Nonzero for SENT with a usable timestamp in the current clock domain. */
     uint32_t owner;
     uint32_t profile_id;
     uint32_t reserved_us;
@@ -195,17 +205,24 @@ bool zp_radio_faulted(const zp_radio *radio);
 zp_radio_submit_status zp_radio_submit(zp_radio *radio, zp_radio_request request,
                                        const uint8_t *frame, size_t length, uint64_t *id);
 /* The event argument carries CAD only. TX records are taken from the driver
- * before checking a TX timeout. Pump on notifications, deadlines, timeouts,
+ * before acting on a TX timeout. Pump on notifications, deadlines, timeouts,
  * backoff or budget. Drain results before pumping again to select work.
  */
 void zp_radio_step(zp_radio *radio, uint64_t now_us, const zp_radio_event *event);
 void zp_radio_disconnect(zp_radio *radio, uint64_t now_us, uint32_t owner);
 /* Reconfigure only with an idle radio. Both band ledgers retain their history. */
 bool zp_radio_set_profile(zp_radio *radio, uint64_t now_us, zp_radio_profile profile);
-/* Quiesce first, then restart the full observation-window guard in the new time domain.
+/* Settle captured TX records in the current clock, then quiesce and restart
+ * the full observation-window guard. A backward now_us denotes a clock change.
  * Outstanding results remain available. Driver tokens and request IDs are preserved.
  */
 bool zp_radio_reset(zp_radio *radio, uint64_t now_us);
+/* Explicit clock change, including when now_us is numerically nondecreasing.
+ * Do not compare old TX records with the new clock. Pending results retain
+ * their outcome but lose old end timestamps. Consumers must also invalidate
+ * previously taken timestamps on clock change or clock fault.
+ */
+bool zp_radio_reset_new_clock(zp_radio *radio, uint64_t now_us);
 /* The executor must drain independently of host delivery. A pending result counts
  * against the pool until taken, and a disconnected host need not receive it.
  */
