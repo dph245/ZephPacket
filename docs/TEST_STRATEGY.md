@@ -558,3 +558,33 @@ python3 integration/zephyr/tests/test_rx_recovery.py "$diagnosis" --sanitizers
 - Vier P1-Vergleiche mit je 14 synthetischen Fällen. Der Vergleich zieht die gebauten SX1262-Funktionen beider West-Bäume heran. Die Reihenfolge und Anzahl der SPI-/GPIO-Aufrufe, der virtuelle Funkzeitverlauf, die Rückgaben und Sperren stimmen überein. Die Prüfungen der Datensätze trennen BUSY, Transferfehler und verworfenen Status trotz plausiblem IRQ-Wort. Die Recovery-Injektionen prüfen alle fünf Teilschritte, den ursprünglichen GPIO-Fehler, Auslöser und Token sowie den Erhalt des ersten Datensatzes über Wiederholungen. Die HAL-Stichproben zu den gesperrten TX-Einstiegen erreichen keinen SPI-Aufruf. Vier weitere native CAD-Fristprüfungen bestanden.
 - Companion-/native RX-Recovery-Harness für SX1262 und LR1110 regulär und mit ASan/UBSan bestanden. Abgedeckt sind asynchrone Sperre, erneute Konfiguration trotz Cache, Fehler bei Recovery oder Modemkonfiguration, begrenzte Wartungsversuche und RX-Wiederanlauf. Gepinnter MeshCore-Host-Replay 270/270 mit einmaliger bytegleicher Übergabe in beiden passiven Profilen.
 - Zwei Heltec-V3 Pristine-Builds mit geprüftem App-Kconfig-Vergleich, ELF-Disassemblierung und SHA-256. Die bekannten Kconfig-Warnungen zu `HW_STACK_PROTECTION`, `MCUBOOT_UPDATE_FOOTER_SIZE` und `SETTINGS_FILE_PATH` treten in beiden Builds auf. Der vollständige Simulatorlauf und die weitere Board-Buildmatrix wurden für diese Diagnose nicht wiederholt. Hardware, HF und Anwenderabnahme stehen aus. [Buildvergleich und Geräteverfahren](phase2-zephyr/SX1262_P1_DIAGNOSIS.md)
+
+
+Die unabhängige Nachprüfung wiederholte die vier SX1262-P1-Vergleiche mit je 14 Fällen. Der Neubau aus `1a634d7` reproduzierte die App- und MCUboot-Binärdateien bytegleich. Als eigenständige Geräteevidenz ist ein kontrolliertes CAD-Fenster auf dem Heltec V3 dokumentiert. Die BUSY-/SPI-/GPIO-Rückgaben und SPI-Rohantworten stammen aus dem UART-Datensatz des Treibers. Ein externer SPI- oder HF-Mitschnitt lag für diesen Lauf nicht vor. [Gerätebefund](phase2-zephyr/SX1262_P1_DIAGNOSIS.md#kontrollierter-gerätelauf-am-7-dezember-2026)
+
+
+## SX1262-Korrektur für Command-Status 1
+
+Vergleichsbasis ist der Diagnose-Commit `1a634d731480beab6a901793192db9e18f08e170`. Beide West-Bäume wurden mit `heltec-sx1262-p1` aus den vorgegebenen Pins frisch gebaut. Die aufgelöste App-Konfiguration stimmt nach Normalisierung der West-Pfade überein. MCUboot und das Vergleichsimage reproduzieren ihre vorherigen SHA-256-Werte. Die statisch geprüften TX-Sperren sind im Fix-ELF vorhanden. [Build und Prüfsummen](phase2-zephyr/SX1262_P1_DIAGNOSIS.md#gezielte-korrektur-der-beiden-statusprüfungen)
+
+```bash
+export ASAN_OPTIONS=detect_leaks=0
+for ticks in 10000 32768; do
+  for mode in normal sanitized; do
+    flags=()
+    if [[ "$mode" == sanitized ]]; then flags+=(--sanitizers); fi
+    python3 integration/zephyr/tests/test_sx1262_p1.py "$fix" "$prior" "$prior_repo"       --status-fix --ticks "$ticks" "${flags[@]}"
+    python3 integration/zephyr/tests/test_pinned_native.py "$fix" cad --ticks "$ticks" "${flags[@]}"
+  done
+done
+python3 integration/zephyr/tests/test_rx_recovery.py "$fix"
+python3 integration/zephyr/tests/test_rx_recovery.py "$fix" --sanitizers
+integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"
+```
+
+- Je 14 unveränderte Bus-/GPIO-/Fristvergleichsfälle und zehn gezielte Statusfälle bei beiden Tickraten, je regulär und mit ASan/UBSan. Die neuen Fälle decken CAD_CLEAR und CAD_BUSY, Standby-Recovery, falschen Modus an beiden Lesepunkten, fremde IRQ-Bits sowie die Befehlsstatus 3, 4, 5 und 7 ab. Die gemessenen Antwortbytes dienen als Fixture für CAD_CLEAR und Standby. Der unabhängige Review wiederholte die vier Vergleichsläufe.
+- Vier native CAD-Fristprüfungen bestanden. Companion-/native RX-Recovery-Harness für SX1262 und LR1110 regulär und mit ASan/UBSan bestanden. MeshCore-Host-Replay 270/270.
+- CTest Release 7/7 und ASan/UBSan 7/7 mit den oben dokumentierten Befehlen. Keine Überspringungen. LeakSanitizer deaktiviert. Die vollständige Simulator- und Boardmatrix war für die beiden SX1262-Prüfungen nicht Teil dieses Laufs.
+
+
+Der korrigierte Build wurde nach unabhängigem Review nur in Slot 0 des Heltec geschrieben und durch Esptool verifiziert. Im Geräteversuch nahmen die MeshCore-RX-Zähler sowohl nach CAD_CLEAR als auch nach CAD_BUSY weiter zu. Beide Proben endeten mit bestätigtem Standby. TX-Zähler und TX-Airtime blieben null. Der Gerätelauf belegt den fixierten PHY-Fall und ersetzt keine breitere Board- oder HF-Qualifikation. [Gerätenachweis](phase2-zephyr/SX1262_P1_DIAGNOSIS.md#heltec-geräteprüfung-der-korrektur)

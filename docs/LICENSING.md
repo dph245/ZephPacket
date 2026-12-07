@@ -104,3 +104,6 @@ Die Nacharbeit zu `0b59ede` ergänzt den LR1110-IRQ- und Pufferpfad im gepinnten
 
 
 Die Heltec-P1-Diagnose ergänzt die bestehenden Treiberpatches im gepinnten Zephyr-/ZInkCore-Kontext mit erhaltenen Quellvermerken. [Diagnosespeicher und Export](../integration/zephyr/hardware/sx1262_p1.c), [Format](../integration/zephyr/hardware/sx1262_p1.h) und [Host-Fixture](../integration/zephyr/tests/pinned/sx1262_p1.c) sind eigene MIT-Quellen. Die Zuordnung von Antwortbytes und Statusfeld folgt SX1261/2 Rev. 2.2, §§ 13.3.3 und 13.5.1, die protokollierten CAD-Parameter folgen § 13.4.7. Die Host-Vektoren und Fehler sind synthetisch. Der Diagnosebericht verwendet nur die technischen Ereigniszeiten und Zustände aus dem lokalen UART-Mitschnitt des bisherigen Gerätekandidaten. [Datenblatt](https://resource.heltec.cn/download/WiFi_LoRa_32_V4/datasheet/SX1261_2%20V2-2.pdf)
+
+
+Die [ergänzten SX1262-Statusfälle](../integration/zephyr/tests/pinned/sx1262_p1.c) sind eigener MIT-Testcode. `a2 a2 00 80` und `0x22` stammen aus dem dokumentierten Heltec-Gerätelauf. Die Varianten für CAD_BUSY, falschen Chipmodus, unpassende IRQ-Bits und weitere Statuscodes sind synthetisch. Die Feldauswertung folgt Semtech SX1261/2 Rev. 2.2, Tabellen 13-29, 13-30 und 13-76. [Messwerte](phase2-zephyr/SX1262_P1_DIAGNOSIS.md#kontrollierter-gerätelauf-am-7-dezember-2026)

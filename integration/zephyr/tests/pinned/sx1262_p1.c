@@ -5,10 +5,13 @@
 
 enum fault { NO_FAULT, IRQ_BUSY, IRQ_SPI, IRQ_STATUS, CAD_MODE, EARLY_EDGE, NO_EDGE,
              RECOVERY_STATUS, RECOVERY_DIO, RECOVERY_MASK, RECOVERY_STOP, RECOVERY_CLEAR,
-             DISPATCH_LATE, DETECTED };
+             DISPATCH_LATE, DETECTED, RFU_CLEAR, RFU_BUSY, RFU_RECOVERY,
+             RFU_IRQ_WRONG_MODE, RFU_STANDBY_WRONG_MODE, RFU_UNEXPECTED_IRQ,
+             CMD_TIMEOUT, CMD_PROCESSING_ERROR, CMD_EXECUTION_FAILURE, CMD_OTHER };
 static enum fault fault;
 static bool pending_edge, recovering, edge_seen, busy_failed;
-static unsigned stops, reads, clears, masks;
+static unsigned stops, reads, status_reads, clears, masks;
+static uint8_t rejected_status;
 static const struct gpio_dt_spec busy_pin = {1};
 static bool zp_hw_cad_edge(const struct device *dev);
 
@@ -110,15 +113,36 @@ static int spi_transceive_dt(const struct spi_dt_spec *spi, const struct spi_buf
         memcpy(rx->buffers[0].buf, reply, sizeof(reply));
         if (fault == IRQ_SPI)
             return -EAGAIN;
+        uint8_t *raw = rx->buffers[0].buf;
         if (fault == IRQ_STATUS || (fault >= RECOVERY_STATUS && fault <= RECOVERY_CLEAR))
-            ((uint8_t *)rx->buffers[0].buf)[1] = 0x20;
+            raw[1] = 0x20;
+        if (fault == RFU_CLEAR || fault == RFU_BUSY || fault == RFU_UNEXPECTED_IRQ) {
+            /* The quiet-channel pair matches the controlled Heltec capture. */
+            raw[0] = 0xa2;
+            raw[1] = 0xa2;
+            raw[2] = fault == RFU_BUSY;
+            raw[3] = fault == RFU_UNEXPECTED_IRQ ? 0x81 : 0x80;
+        }
+        if (fault == RFU_IRQ_WRONG_MODE)
+            raw[1] = 0x52;
+        if (rejected_status)
+            raw[1] = rejected_status;
         break;
     }
-    case SX126X_CMD_GET_STATUS:
-        *(uint8_t *)rx->buffers[1].buf =
-            (fault == RECOVERY_STATUS && recovering) || (fault == CAD_MODE && !recovering)
-            ? 0x20 : 0x24;
+    case SX126X_CMD_GET_STATUS: {
+        ++status_reads;
+        uint8_t *status = rx->buffers[1].buf;
+        *status = (fault == RECOVERY_STATUS && recovering) || (fault == CAD_MODE && !recovering)
+                ? 0x20 : 0x24;
+        if (fault == RFU_CLEAR || fault == RFU_BUSY || fault == RFU_RECOVERY ||
+            fault == RFU_UNEXPECTED_IRQ)
+            *status = 0x22;
+        if (fault == RFU_STANDBY_WRONG_MODE)
+            *status = 0x52;
+        if (rejected_status)
+            *status = rejected_status;
         break;
+    }
     default:
         assert(false);
     }
@@ -151,14 +175,15 @@ static int sx126x_zc_irq_clear(const struct device *dev, uint32_t mask)
 
 static uint32_t minimum_us(const struct device *dev) { return 200; }
 
+static const struct zp_hw_cad_ops ops = {
+    .prepare = sx126x_candidate_prepare, .trigger = sx126x_candidate_trigger,
+    .read_irq = sx126x_candidate_read_irq, .standby = sx126x_zc_cad_stop,
+    .verify_standby = sx126x_candidate_verify_standby, .disarm = sx126x_candidate_disarm,
+    .fence = sx126x_candidate_fence, .minimum_us = minimum_us, .done = 0x80, .detected = 0x100,
+};
+
 static int run(bool *locked)
 {
-    const struct zp_hw_cad_ops ops = {
-        .prepare = sx126x_candidate_prepare, .trigger = sx126x_candidate_trigger,
-        .read_irq = sx126x_candidate_read_irq, .standby = sx126x_zc_cad_stop,
-        .verify_standby = sx126x_candidate_verify_standby, .disarm = sx126x_candidate_disarm,
-        .fence = sx126x_candidate_fence, .minimum_us = minimum_us, .done = 0x80, .detected = 0x100,
-    };
     const uint64_t dispatch = zp_zephyr_now_us();
 #ifdef ZP_SX1262_P1
     struct zp_p1_cad trace;
@@ -182,10 +207,45 @@ static int run(bool *locked)
     return result;
 }
 
+static int check_status_fix(bool fixed)
+{
+    if (fault == RFU_RECOVERY) {
+        CHECK(zp_hw_cad_recover(&chip, &ops) == (fixed ? 0 : -EIO));
+        CHECK(stops == 1 && masks == 1 && status_reads == 1 && clears == 1);
+        return EXIT_SUCCESS;
+    }
+    if (fault >= CMD_TIMEOUT) {
+        const uint8_t statuses[] = {0x26, 0x28, 0x2a, 0x2e};
+        rejected_status = statuses[fault - CMD_TIMEOUT];
+        uint32_t irq = UINT32_MAX;
+        CHECK(sx126x_candidate_irq(&chip, &irq) == -EIO && irq == UINT32_MAX);
+        CHECK(sx126x_candidate_verify_standby(&chip) == -EIO);
+        return EXIT_SUCCESS;
+    }
+
+    bool locked = false;
+    const int rc = run(&locked);
+    if (fault == RFU_CLEAR || fault == RFU_BUSY) {
+        CHECK(rc == (fixed ? (fault == RFU_BUSY) : -EIO));
+        CHECK(locked == !fixed);
+        if (fixed)
+            CHECK(stops == 1 && masks == 2 && status_reads == 1 && clears == 2 && reads == 1);
+        return EXIT_SUCCESS;
+    }
+    CHECK(rc == -EIO);
+    CHECK(locked == (fault != RFU_UNEXPECTED_IRQ || !fixed));
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2);
+    CHECK(argc == 2 || argc == 3);
     fault = atoi(argv[1]);
+    CHECK(fault >= NO_FAULT && fault <= CMD_OTHER);
+    if (fault >= RFU_CLEAR) {
+        CHECK(argc == 3);
+        return check_status_fix(strcmp(argv[2], "fixed") == 0);
+    }
     const uint8_t coupled_cad[7] = {1, 21, 10, 0x10, 0, 0, 0};
     CHECK(sx126x_hal_write_cmd(&chip, SX126X_CMD_SET_TX, NULL, 0) == -EPERM);
     CHECK(sx126x_hal_write_cmd(&chip, SX126X_CMD_SET_TX_CONTINUOUS_WAVE, NULL, 0) == -EPERM);

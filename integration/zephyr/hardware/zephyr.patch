@@ -307,7 +307,7 @@
  }
  
  void sx126x_hal_set_antenna_enable(const struct device *dev, bool enable)
-@@ -143,6 +153,65 @@
+@@ -143,6 +153,70 @@
  	return sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
  }
  
@@ -338,7 +338,12 @@
 +	}
 +	const unsigned int command = (receive[1] >> 1) & 7U;
 +
-+	const int checked = command == 2U || command == 6U ? 0 : -EIO;
++	const unsigned int mode = (receive[1] >> 4) & 7U;
++	/* Heltec V3 reports RFU command status 1 for CAD_DONE in STBY_RC.
++	 * The executor still requires separate standby, timing and IRQ proof. */
++	const bool accepted = command == 2U || command == 6U ||
++			      (command == 1U && mode == 2U);
++	const int checked = accepted ? 0 : -EIO;
 +#ifdef ZP_SX1262_P1
 +	zp_p1_raw(dev, receive, sizeof(receive), command);
 +	zp_p1_io(dev, ZP_P1_CHECK, checked);
@@ -373,7 +378,7 @@
  int sx126x_hal_write_cmd(const struct device *dev, uint8_t opcode,
  			 const uint8_t *data, size_t len)
  {
-@@ -150,17 +219,59 @@
+@@ -150,17 +224,59 @@
  	uint8_t hdr[1] = { opcode };
  	int ret;
  
@@ -438,7 +443,7 @@
 +		zp_p1_io(dev, ZP_P1_BUSY_POST, ret);
 +#endif
  	} else {
-@@ -173,5 +284,8 @@
+@@ -173,5 +289,8 @@
  
 +#ifdef ZP_SX1262_P1
 +	zp_p1_io(dev, ZP_P1_RESULT, ret);

@@ -463,7 +463,7 @@
  #include "sx126x.h"
  #include "sx126x_zc.h"
  #include <zephyr/drivers/lora/sx126x_ext.h>
-@@ -47,6 +48,116 @@
+@@ -47,6 +48,119 @@
  	return data->config.cad.mode == LORA_CAD_MODE_LBT;
  }
  
@@ -480,7 +480,10 @@
 +		return ret;
 +	}
 +	const unsigned int command = (status >> 1) & 7U;
-+	ret = ((status >> 4) & 7U) == 2U && (command == 2U || command == 6U) ? 0 : -EIO;
++	/* GetStatus can report RFU command status 1 after the Heltec CAD stop.
++	 * This check still requires the observed STBY_RC mode. */
++	ret = ((status >> 4) & 7U) == 2U &&
++	      (command == 1U || command == 2U || command == 6U) ? 0 : -EIO;
 +#ifdef ZP_SX1262_P1
 +	zp_p1_raw(dev, &status, 1, command);
 +	zp_p1_io(dev, ZP_P1_CHECK, ret);
@@ -580,7 +583,7 @@
  static int sx126x_zc_cad_stop(const struct device *dev)
  {
  	return sx126x_set_standby(dev, SX126X_STANDBY_RC);
-@@ -62,7 +173,10 @@
+@@ -62,7 +176,10 @@
  	uint8_t rxbuf[3];
  
  	sys_put_be24(tmo, rxbuf);
@@ -592,7 +595,7 @@
  }
  
  static uint32_t sx126x_zc_cad_timeout_ms(const struct device *dev)
-@@ -97,7 +211,18 @@
+@@ -97,7 +214,18 @@
  	.irq_peek = sx126x_zc_irq_peek,
  	.irq_clear = sx126x_zc_irq_clear,
  	.lbt = sx126x_zc_lbt,

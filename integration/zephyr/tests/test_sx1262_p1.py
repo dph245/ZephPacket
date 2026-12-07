@@ -21,6 +21,8 @@ def main():
     parser.add_argument("baseline_repo", type=Path)
     parser.add_argument("--ticks", type=int, choices=[10000, 32768], default=10000)
     parser.add_argument("--sanitizers", action="store_true")
+    parser.add_argument("--status-fix", action="store_true",
+                        help="Also test the Heltec STBY_RC/status-1 exception against the prior build")
     args = parser.parse_args()
     directory = Path(__file__).resolve().parent
     repo = directory.parents[2]
@@ -68,6 +70,13 @@ def main():
             baseline, diagnosis = (subprocess.check_output([exe, str(scenario)]) for exe in binaries)
             if baseline != diagnosis:
                 raise RuntimeError(f"Different command, GPIO, time or result in case {scenario}")
+        if args.status_fix:
+            for scenario in range(14, 24):
+                baseline = subprocess.check_output([binaries[0], str(scenario), "prior"])
+                fixed = subprocess.check_output([binaries[1], str(scenario), "fixed"])
+                if scenario not in (14, 15, 19) and fixed != baseline:
+                    raise RuntimeError(f"Different command or GPIO sequence in status case {scenario}")
+            print(f"10 SX1262 status cases at {args.ticks} ticks/s passed against the prior driver")
     print(f"14 SX1262 P1 cases at {args.ticks} ticks/s matched acceptance bus traces and results")
     return 0
 

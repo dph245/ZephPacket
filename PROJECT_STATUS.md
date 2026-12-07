@@ -2,11 +2,13 @@
 
 Stand 7. Dezember 2026. **Die native SPI-/DIO-Anbindung ist unabhängig offline geprüft.** `main` und der annotierte Tag `phase2-hardware-binding-reviewed` verweisen auf `4d387af4db08ecd2b91ce84d289bb95820861f70`.
 
+## Phase 2 – SX1262-CAD-Korrektur am Heltec
+
+Der unabhängig geprüfte Fix akzeptiert den gemessenen Command-Status 1 an den beiden SX1262-Lesepunkten bei `STBY_RC`. Der Kontrolllauf bestätigte `CAD_CLEAR` und `CAD_BUSY`. Nach CAD_CLEAR stieg der MeshCore-RX-Zähler von 5 auf 8, nach CAD_BUSY von 8 auf 10. Der Heltec läuft mit Fix und `probe.interval=15`. Physischer LoRa-TX bleibt gesperrt. Der Nachweis gilt für das geprüfte Heltec-Profil. [Gerätebefund und Nachweise](docs/phase2-zephyr/SX1262_P1_DIAGNOSIS.md#heltec-geräteprüfung-der-korrektur)
+
 ## Phase 2 – Heltec P1-Diagnose
 
-Die praktische RX-/CAD-only-Abnahme ist nach `CAD_ERROR -EIO` und wiederholtem `CONFIG/LOCKED -EIO` angehalten. `codex/heltec-sx1262-p1-diagnosis` sichert beim Heltec-V3 BLE/UART die ersten CAD- und Recovery-Fehler einschließlich unveränderter SPI-Antworten. Die ursprüngliche Statusprüfung und die Sperren bleiben wirksam. Der im bisherigen Mitschnitt fehlende bestätigte IRQ-Snapshot grenzt die Fehlerstelle ein. Der physische Erstfehler bleibt bis zum kontrollierten Gerätelauf offen.
-
-Der Diagnose-Build und sein separater Vergleichsbuild sind erstellt. Die Hostprüfungen, Fehlernachstellungen bei beiden Tickraten und der MeshCore-Replay sind bestanden. Unabhängiges Review und die Freigabe durch den Product Owner stehen aus. [Befund und Verfahren](docs/phase2-zephyr/SX1262_P1_DIAGNOSIS.md) · [Prüfnachweise](docs/TEST_STRATEGY.md#heltec-sx1262-p1-diagnose)
+Das unabhängige Review hat `1a634d731480beab6a901793192db9e18f08e170` für einen kontrollierten RX/CAD-only-Lauf freigegeben. Der Heltec bestätigte den Fehler bei Token 1. `GetIrqStatus` liefert nach erfolgreichem BUSY-/SPI-Pfad `a2 a2 00 80` mit `CAD_DONE`. ZephPacket weist Command-Status 1 ab und sperrt RX/CAD. `GetStatus` liefert in der Recovery `0x22` mit `STBY_RC` und ebenfalls Command-Status 1. Auch diese Prüfung liefert `-EIO`. Nach Rückkehr zu `probe.interval=0` empfing derselbe Diagnose-Build wieder MeshCore-Pakete. [Messwerte und Befund](docs/phase2-zephyr/SX1262_P1_DIAGNOSIS.md#kontrollierter-gerätelauf-am-7-dezember-2026)
 
 ## Phase 2 – Erste kontrollierte Geräteabnahme
 
