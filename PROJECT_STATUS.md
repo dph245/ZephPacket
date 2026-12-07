@@ -4,6 +4,21 @@ Stand 7. Dezember 2026. **Der Offline-Adapter ist unabhängig nachgeprüft und f
 
 ## Phase 2 – Native SPI-/DIO-Anbindung
 
+Die gezielte Nacharbeit zu `0b59edebf99cee9a9f23da64729d0489f683ac2a` steht auf `codex/phase2-hardware-binding` zur unabhängigen Nachprüfung. Der LR1110 erhält den aus `HEADER_ERROR` abgeleiteten Pufferkorrekturbedarf über getrennte IRQ-Durchläufe derselben RX-Operation. Der SSD16xx reicht BUSY-GPIO-Lesefehler weiter. Bei betroffenem Flush oder Vollrefresh bleibt der Bildcache bis zur erfolgreichen Wiederherstellung ungültig. [ADR 0009](docs/adr/0009-phase2-hardware-binding.md) · [Prüfnachweise](docs/TEST_STRATEGY.md#nacharbeit-zu-0b59ede)
+
+Beide permanenten Regressionen reproduzieren den jeweiligen Fehler auf `0b59ede` und bestehen auf der Korrektur. `AGENTS.md` hält die Lebensdauer des LR1110-Korrekturzustands und die Weitergabe negativer SSD16xx-BUSY-Lesewerte fest.
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Host und native Treiber | Release und ASan/UBSan je 7/7 CTest und 20/20 Treiber-Harness-Läufe. Separater Bibliotheksbuild bestanden. |
+| Zephyr-Simulator | 21/21 je Lauf bei 10.000 Ticks/s. 7/7 native CAD-Fälle bei 32.768 Ticks/s. Die 14 älteren Fälle derselben Tickrate liefern separat neun Erfolge und fünf bekannte Timing-Fehlschläge. |
+| MeshCore-Regression | 47 Boardmanifeste ohne Fehler, 268/268 originale ZInkCore-Hostfälle, 270/270 mit RX-Replay und 12/12 gespeicherte 0A-Image-Hashes. |
+| Companion-Builds | 16/16 Pristine-Builds. T1000-E +32 bis +128 B Flash, statische RAM-Belegung gleich. TX-Ablehnung in allen 16 App-ELFs geprüft. |
+
+Die RX-/CAD-only-Geräteabnahme bleibt zurückgestellt. Physischer LoRa-TX bleibt gesperrt. LR1110-Duty-Cycle-RX bleibt für die Geräteabnahme deaktiviert. Die RTC-Taktquelle und die beobachteten sporadischen BLE-Companion-Antwortausfälle am T1000-E gehören in die gesonderte Prüfung von Duty-Cycle-RX. [Prüfauftrag](docs/phase2-zephyr/HARDWARE_REVIEW.md#zurückgestellt-lr1110-duty-cycle-rx-auf-t1000-e)
+
+### Historischer Prüfstand zur Review von 2de027f
+
 Auf `codex/phase2-hardware-binding` steht die Nacharbeit zu `2de027f897cf19aca9363708c1443ae0eaf9ea93`. LR1110-Recovery verlangt bestätigte Board- und Modembefehle und wiederholt bei Fehlern den vollständigen Aufbau. Der IRQ-Pfad sichert gültige Bits vor dem selektiven Clear und liest neue Ereignisse nach. Fehlende Evidenz sperrt RX/CAD und ist diagnostisch sichtbar. Beim M1 erzwingt ein fehlgeschlagener Vollrefresh eine Wiederherstellung auch für den zuletzt erfolgreich gespeicherten Bildhash. [Befehlsmatrix](docs/phase2-zephyr/LR1110_COMMANDS.md) · [ADR](docs/adr/0009-phase2-hardware-binding.md)
 
 | Prüfung | Ergebnis |

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CONFIG_MULTITHREADING 1
 #define K_MSEC(value) (value)
@@ -266,7 +267,9 @@ struct mipi_dbi_spi_config { const struct device *spi_dev; };
 struct ssd16xx_config {
     const struct device *mipi_dev;
     struct mipi_dbi_config dbi_config;
+    struct gpio_dt_spec busy_gpio;
 };
+struct ssd16xx_data { bool read_supported; };
 struct mipi_dbi_driver_api {
     int (*release)(const struct device *, const struct mipi_dbi_config *);
 };
@@ -282,7 +285,28 @@ static int spi_release(const struct device *dev, const struct spi_config *cfg)
 {
     return driver_api_release(dev, cfg);
 }
-static void ssd16xx_busy_wait(const struct device *dev) {}
+#define SSD16XX_BUSY_DELAY 1
+#define __ASSERT(condition, ...) do { if (!(condition)) abort(); } while (0)
+static int busy_level;
+static unsigned busy_high_reads, busy_sleeps, panel_reads;
+
+static int gpio_pin_get_dt(const struct gpio_dt_spec *gpio)
+{
+    if (busy_high_reads != 0) {
+        --busy_high_reads;
+        return 1;
+    }
+    return busy_level;
+}
+
+static void k_msleep(unsigned ms) { ++busy_sleeps; }
+static int mipi_dbi_command_read(const struct device *dev, const struct mipi_dbi_config *cfg,
+                                const uint8_t *cmd, size_t cmd_len, uint8_t *data, size_t len)
+{
+    ++panel_reads;
+    memset(data, 0, len);
+    return 0;
+}
 static int mipi_dbi_command_write(const struct device *dev, const struct mipi_dbi_config *cfg,
                                  uint8_t cmd, const uint8_t *bytes, size_t len)
 {
@@ -507,7 +531,8 @@ static int test_display(void)
         .dbi_config.config = {.operation = SPI_HOLD_ON_CS | SPI_LOCK_ON,
                               .cs = {true, {&spi3, 1}}},
     };
-    const struct device display = {.config = &panel_config};
+    struct ssd16xx_data panel_data = {.read_supported = true};
+    const struct device display = {.config = &panel_config, .data = &panel_data};
     const uint8_t payload = 0xff;
 
     bus = (__typeof__(bus)){.dev = &spi3, .wait_mode = 2, .fail_deassert = true};
@@ -533,6 +558,45 @@ static int test_display(void)
     disp_dev = &display;
     disp_initialized = is_epd = disp_on = true;
     bus.wait_mode = 2;
+#if BUSY_CASE
+    {
+        const unsigned starts = bus.starts;
+        uint8_t readback;
+        busy_level = -EIO;
+        CHECK(ssd16xx_write_cmd(&display, 0x24, &payload, 1) == -EIO);
+        CHECK(bus.starts == starts && !bus.nss && !spi3_data.ctx.owned);
+        busy_level = -ETIMEDOUT;
+        busy_high_reads = 1;
+        CHECK(ssd16xx_read_cmd(&display, 0x24, &readback, 1) == -ETIMEDOUT);
+        CHECK(busy_sleeps == 1 && panel_reads == 0);
+        busy_level = 0;
+        busy_high_reads = 1;
+        CHECK(ssd16xx_read_cmd(&display, 0x24, &readback, 1) == 0);
+        CHECK(busy_sleeps == 2 && panel_reads == 1);
+
+        epd_frame_hash = 42;
+        mc_display_finalize();
+        CHECK(epd_frame_cache_valid && epd_last_frame_hash == 42);
+        epd_partial_count = CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL - 1;
+        epd_frame_hash = 77;
+        busy_level = -EIO;
+        busy_high_reads = 1;
+        mc_display_finalize();
+        CHECK(!epd_frame_cache_valid && epd_full_refresh_required);
+        CHECK(epd_last_frame_hash == 42 && bus.starts == starts + 1);
+
+        const unsigned blanks = display_calls[BLANK];
+        busy_level = 0;
+        epd_frame_hash = 42;
+        mc_display_finalize();
+        CHECK(epd_frame_cache_valid && !epd_full_refresh_required && epd_last_frame_hash == 42);
+        CHECK(display_calls[BLANK] == blanks + 1 && bus.starts == starts + 2 && !bus.nss);
+        mc_display_finalize();
+        CHECK(bus.starts == starts + 2);
+        puts("SSD16xx propagates BUSY read errors and refreshes the invalidated cache");
+        return EXIT_SUCCESS;
+    }
+#endif
     if (CACHE_CASE) {
         epd_frame_hash = 42;
         mc_display_finalize();

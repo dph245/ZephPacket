@@ -6,6 +6,12 @@ Der gepinnte native Zephyr-LoRa-Treiber bleibt auf jeder Plattform einziger Besi
 
 Für die Companion-Kalibrierprobe bleiben Symbolzahl, relative und absolute Schwellen, Timeoutwahl, Rückgabecodes und der separate begrenzte RX-Start bei positivem Ergebnis erhalten. Auf dem Chip ist der CAD-Exit immer Standby RC. Ein erfolgreicher Befund erfordert eine zeitlich plausible DIO-Erfassung, ein eindeutiges CAD-IRQ-Wort und den verifizierten Standby-Modus. Bei Fehler kann derselbe Executor SetStandby, Statusprüfung, IRQ-Clear und DIO-Low zur Wiederherstellung verwenden. Ein fehlgeschlagener Snapshot oder eine nicht abgrenzbare DIO-Leitung entwertet den CAD-Zugriff bis zur erneuten Konfiguration. Der laufende CAD-Befund bleibt bei einem nachgelagerten Fehler im Diagnosedatensatz sichtbar. Die Firmware verwendet die vorhandenen Mutex-gebundenen RX-Rearm- und RX-Duty-Cycle-Pfade. `cad.ceiling` bleibt Teil der Companion-Konfiguration, kann die Sendesperre aber nicht umgehen.
 
+## Nacharbeit zu `0b59ede`
+
+Der LR1110 speichert `HEADER_ERROR` als Korrekturbedarf der laufenden RX-Operation vor dem selektiven IRQ-Clear. Die aktuelle IRQ-Auswertung behält ihre eigene Maske für die Zustellentscheidung. Ein späterer `RX_DONE` kann daher ein gültiges Paket liefern. Nach dem Payload-Read folgen bei gespeichertem Korrekturbedarf bestätigter Standby und RX-Puffer-Clear. Erfolg, Operationsende oder ein Abbruch mit RX-Sperre verwerfen den Korrekturbedarf. Jedes neue Hardware-RX beginnt mit leerem Korrekturstatus.
+
+SSD16xx gibt einen negativen BUSY-GPIO-Lesewert vor Beginn des MIPI-DBI-Zugriffs weiter. Ein so fehlgeschlagener Flush oder Vollrefresh invalidiert den Bildcache über den bestehenden Displaypfad. Für LR1110-Duty-Cycle-RX bleibt die Geräteabnahme gesondert. [Abnahmeplan](../phase2-zephyr/HARDWARE_REVIEW.md#zurückgestellt-lr1110-duty-cycle-rx-auf-t1000-e)
+
 ## Nachprüfung von `2de027f`
 
 Der LR1110 verwendet einen gemeinsamen Bestätigungsvertrag für Boardaufbau, Modemkonfiguration, RX und CAD. Fehler halten RX/CAD gesperrt. Der nächste Konfigurationsversuch wiederholt Board- und Modemaufbau auch bei bereits quittiertem Reset. Die früheren Nachweise zu DIO-Routing, Resetursache und NSS-Besitz bleiben Bestandteil des Pfads. Der Betrieb mit einem Paket pro regulärem Chip-RX ersetzt den kontinuierlichen Hardwaremodus, damit ein zweiter Empfang das noch gehaltene `RX_DONE` und seinen Puffer nicht überlagert. Den fortlaufenden Empfang übernimmt das vorhandene Software-Rearm. [Befehlsmatrix und IRQ-Vertrag](../phase2-zephyr/LR1110_COMMANDS.md)

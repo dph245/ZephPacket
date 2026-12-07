@@ -80,8 +80,10 @@ struct lr11xx_data {
     bool in_standby, dio1_routed, rx_boost_enabled, rx_boost_applied;
     bool candidate_reset_pending, drive_dio_in_sleep, hw_initialized;
     uint8_t last_reset_status;
+    int8_t last_snr_x4;
     unsigned dio1_stuck_count;
     uint32_t last_irq_raw;
+    bool rx_buffer_needs_correction;
 };
 struct device { void *data; const void *config; };
 typedef int lr11xx_status_t;
@@ -97,11 +99,13 @@ static struct {
     unsigned status_reads, reset_clears, failed_get_status, board_settings;
     bool waiting_for_busy, hw_reset_allowed;
     unsigned observed_reset, irq_losses, irq_notes, clear_writes, fail_irq_read;
-    uint32_t irq, irq_on_clear, last_clear, irq_clear_stuck;
+    uint32_t irq, irq_on_clear, last_clear, cleared_irq, irq_clear_stuck;
     uint32_t last_reported, last_rx_steps;
     unsigned op_writes[256];
     bool fail_busy, cad_gate;
     unsigned cad_handoffs, cad_returns, status_reads_at_return;
+    unsigned buffer_reads, buffer_clears, standby_at_read, standby_at_clear;
+    bool fail_buffer_clear;
 
 } radio;
 
@@ -204,6 +208,7 @@ static int chip_transfer(const struct spi_buf_set *tx, const struct spi_buf_set 
     case LR11XX_SYSTEM_CLEAR_IRQ_OC:
         ++radio.clear_writes;
         radio.last_clear = sys_get_be32((const uint8_t *)tx->buffers[0].buf + 2);
+        radio.cleared_irq |= radio.last_clear;
         if (radio.irq_on_clear) {
             radio.irq |= radio.irq_on_clear;
             radio.irq_on_clear = 0;
@@ -312,6 +317,38 @@ enum { LR11XX_SYSTEM_IRQ_RX_DONE = 1 << 3, LR11XX_SYSTEM_IRQ_TX_DONE = 1 << 2,
        LR11XX_SYSTEM_IRQ_TIMEOUT = 1 << 10, LR11XX_SYSTEM_IRQ_CRC_ERROR = 1 << 7,
        LR11XX_SYSTEM_IRQ_HEADER_ERROR = 1 << 6, LR11XX_SYSTEM_IRQ_SYNC_WORD_HEADER_VALID = 1 << 5,
        LR11XX_SYSTEM_IRQ_CAD_DONE = 1 << 8, LR11XX_SYSTEM_IRQ_CAD_DETECTED = 1 << 9 };
+#if IRQ_CASE == 6
+typedef struct { uint8_t pld_len_in_bytes, buffer_start_pointer; } lr11xx_radio_rx_buffer_status_t;
+
+static bool lr11xx_rx_header_lacks_crc(struct lr11xx_data *data) { return false; }
+static int lr11xx_radio_get_rx_buffer_status(void *ctx, lr11xx_radio_rx_buffer_status_t *status)
+{
+    *status = (lr11xx_radio_rx_buffer_status_t){.pld_len_in_bytes = 1, .buffer_start_pointer = 4};
+    return LR11XX_STATUS_OK;
+}
+static int lr11xx_hal_read(void *ctx, const uint8_t *cmd, size_t cmd_len,
+                           uint8_t *bytes, size_t len)
+{
+    memset(bytes, 0, len);
+    return LR11XX_HAL_STATUS_OK;
+}
+static int lr11xx_regmem_read_buffer8(void *ctx, uint8_t *buf, uint8_t start, uint8_t len)
+{
+    if (start != 4 || len != 1)
+        abort();
+    ++radio.buffer_reads;
+    radio.standby_at_read = radio.op_writes[LR11XX_SYSTEM_SET_STANDBY_OC & 0xff];
+    buf[0] = 0xa5;
+    return LR11XX_STATUS_OK;
+}
+static int lr11xx_regmem_clear_rxbuffer(void *ctx)
+{
+    ++radio.buffer_clears;
+    radio.standby_at_clear = radio.op_writes[LR11XX_SYSTEM_SET_STANDBY_OC & 0xff];
+    return radio.fail_buffer_clear ? LR11XX_STATUS_ERROR : LR11XX_STATUS_OK;
+}
+#endif
+
 static int bw_enum_to_lr11xx(int value) { return value; }
 static int cr_enum_to_lr11xx(int value) { return value; }
 static int lr11xx_ldro(const struct lora_modem_config *mc) { return 0; }
@@ -788,7 +825,7 @@ static int test_irq(void)
     } else {
         radio.irq_clear_stuck = header;
         CHECK(lr11xx_irq_get(&dev, &irq) == -EIO);
-        CHECK(irq == UINT32_MAX && radio.irq_notes == 0 && (data.last_irq_raw & done));
+        CHECK(irq == UINT32_MAX && radio.irq_notes == 0 && (radio.cleared_irq & done));
         CHECK(radio.clear_writes == 5);
     }
     if (IRQ_CASE == 2 || IRQ_CASE == 3 || IRQ_CASE == 5) {
@@ -799,12 +836,82 @@ static int test_irq(void)
     return EXIT_SUCCESS;
 }
 #endif
+
+#if IRQ_CASE == 6
+static int test_separate_header_error(void)
+{
+    const uint32_t header_error = LR11XX_SYSTEM_IRQ_HEADER_ERROR;
+    const uint32_t done = LR11XX_SYSTEM_IRQ_RX_DONE;
+    uint8_t byte = 0;
+    int16_t rssi;
+    int8_t snr;
+
+    for (unsigned scenario = 0; scenario < 4; ++scenario) {
+        struct lr11xx_data data = {.zc.ops = &chip_ops, .common.configured = true,
+                                  .common.op = LORA_RADIO_OP_RX};
+        const struct device dev = {&data, &chip_cfg};
+        uint32_t irq;
+
+        memset(&radio, 0, sizeof(radio));
+        radio.command_status = 2;
+        radio.irq = header_error;
+        radio.armed = radio.pending = radio.receiving = true;
+        CHECK(lr11xx_irq_get(&dev, &irq) == 0 && irq == 0 && radio.receiving);
+        CHECK(radio.clear_writes == 1 && radio.last_clear ==
+              (header_error | LR11XX_SYSTEM_IRQ_CMD_ERROR));
+        CHECK(lr11xx_irq_get(&dev, &irq) == 0 && irq == 0 && radio.clear_writes == 1);
+        CHECK(radio.buffer_clears == 0 && radio.op_writes[LR11XX_SYSTEM_SET_STANDBY_OC & 0xff] == 0);
+
+        if (scenario == 3) {
+            /* End the old operation and arm the next one before any RX_DONE. */
+            CHECK(lr11xx_stop(&dev, LORA_RADIO_OP_RX) == 0);
+            CHECK(lr11xx_sleep(&dev) == 0);
+            CHECK(lr11xx_rx_start(&dev, 0) == 0 && radio.last_rx_steps == 0);
+            radio.op_writes[LR11XX_SYSTEM_SET_STANDBY_OC & 0xff] = 0;
+        }
+
+        radio.irq = done;
+        radio.pending = true;
+        radio.receiving = false;
+        CHECK(lr11xx_irq_get(&dev, &irq) == 0 && irq == done);
+        CHECK(radio.last_clear == (done | LR11XX_SYSTEM_IRQ_CMD_ERROR));
+        if (scenario == 1) {
+            radio.reject_opcode = LR11XX_SYSTEM_SET_STANDBY_OC;
+            radio.reject_status = LR11XX_SYSTEM_CMD_STATUS_DATA;
+        }
+        radio.fail_buffer_clear = scenario == 2;
+        const int length = lr11xx_rx_read(&dev, irq, &byte, 1, &rssi, &snr);
+        CHECK(radio.buffer_reads == 1 && radio.standby_at_read == 0);
+        if (scenario == 1 || scenario == 2) {
+            CHECK(length == -EIO && data.zc.candidate_locked && !data.common.configured);
+            CHECK(radio.buffer_clears == (scenario == 2 ? 1U : 0U));
+            CHECK(lr11xx_rx_start(&dev, 0) == -EIO);
+            continue;
+        }
+        CHECK(length == 1 && byte == 0xa5 && radio.buffer_clears == 1);
+        CHECK(radio.standby_at_clear == (scenario == 0 ? 1U : 0U));
+        if (scenario == 0) {
+            CHECK(lr11xx_rx_start(&dev, 0) == 0 && radio.last_rx_steps == 0);
+            radio.irq = done;
+            radio.pending = true;
+            radio.receiving = false;
+            CHECK(lr11xx_irq_get(&dev, &irq) == 0 && irq == done);
+            CHECK(lr11xx_rx_read(&dev, irq, &byte, 1, &rssi, &snr) == 1);
+            CHECK(radio.buffer_clears == 2 && radio.standby_at_clear == 1);
+        }
+    }
+    puts("LR1110 retains separate HEADER_ERROR through RX_DONE and scopes correction to its RX");
+    return EXIT_SUCCESS;
+}
+#endif
 #endif
 
 int main(void)
 {
 #if defined(CHIP_CASE)
-#if IRQ_CASE
+#if IRQ_CASE == 6
+    return test_separate_header_error();
+#elif IRQ_CASE
     return test_irq();
 #else
     if (CAD_COMMAND_CASE)

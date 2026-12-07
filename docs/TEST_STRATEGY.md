@@ -433,3 +433,42 @@ Im Dual-Profil mit Ring bestehen die sieben Fälle aus `hardware_cad`. Der Filte
 | chip_adapter | `test_owner_and_config_fault_require_restart_guard` | Bestanden |
 
 Diese Nachprüfung erfolgte ohne Gerätezugriff, Flashen und HF-Aussendung. RX-/CAD-only bleibt bis zur unabhängigen Nachprüfung zurückgestellt. Physischer LoRa-TX bleibt gesperrt.
+
+### Nacharbeit zu 0b59ede
+
+Die permanenten Treiberregressionen kompilieren die Treiberfunktionen aus den aufbereiteten West-Bäumen beider Revisionen mit denselben synthetischen Testendpunkten.
+
+| Fall | Reproduktion auf `0b59edebf99cee9a9f23da64729d0489f683ac2a` | Nachweis auf der Korrektur |
+| --- | --- | --- |
+| `lr1110-irq-header-error` | Separater `HEADER_ERROR`, leerer IRQ-Durchlauf, separater `RX_DONE`. `radio.standby_at_clear == (scenario == 0 ? 1U : 0U)` schlägt fehl, weil vor dem Puffer-Clear kein Standby-Befehl erfolgt. | Selektives Clear für beide IRQ-Wörter, bytegleicher Payload-Read vor Standby und Puffer-Clear danach. Abgelehntes Standby und fehlgeschlagener Puffer-Clear sperren RX. Nach erfolgreicher Korrektur und nach Abbruch erfolgt im nächsten regulären Einzel-RX keine zusätzliche Standby-Korrektur. |
+| `spim-display-busy` | `ssd16xx_write_cmd(&display, 0x24, &payload, 1) == -EIO` schlägt fehl. Ein negativer BUSY-Lesewert lässt den SPI-Transfer starten. | Initialer GPIO-Fehler und Fehler nach BUSY-High liefern den ursprünglichen Fehlercode vor MIPI-DBI-Write bzw. -Read. Der BUSY-Fehler im CFB-Flush lässt den Cache ungültig. Nach BUSY-Low erzwingt der zuvor gespeicherte Bildhash erneut einen Vollrefresh mit Flush. |
+
+`west_0b59ede` stammt aus den Patches der Ausgangsrevision. `candidate` folgt den Befehlen unter [Native SPI-/DIO-Kandidaten reproduzieren](#native-spi-dio-kandidaten-reproduzieren). Für beide Bäume läuft der Fixture-Runner aus der Korrektur. Beide Baseline-Läufe liefern Exitcode 1 mit der jeweiligen Assertion aus der Tabelle.
+
+```bash
+export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
+for case in lr1110-irq-header-error spim-display-busy; do
+  result=0
+  python3 integration/zephyr/tests/test_pinned_native.py "$west_0b59ede" "$case" \
+    >"$case-0b59ede.log" 2>&1 || result=$?
+  test "$result" -eq 1 || exit 1
+done
+for options in '' --sanitizers; do
+  for case in lr1110 lr1110-{routing,command,clear,reset,rebuild,cad-command} \
+    lr1110-irq-{race,read,status,repeat,incomplete,header-error} \
+    spim spim-{nss,display,display-cache,display-busy} cad; do
+    python3 integration/zephyr/tests/test_pinned_native.py "$candidate" "$case" ${options:+$options} || exit 1
+  done
+  python3 integration/zephyr/tests/test_pinned_native.py "$candidate" cad --ticks 32768 ${options:+$options} || exit 1
+done
+```
+
+Die übrigen Prüfungen folgen den Host-, Simulator-, MeshCore- und Companion-Befehlen im Abschnitt für die nativen Kandidaten. Linux x86_64, GCC 14.2.0, Python 3.13.5, CMake 3.31.6, Ninja 1.12.1, West 1.5.0 und Zephyr SDK 1.0.1 mit Arm/Xtensa GCC 14.3.0. Verwendet wurden ZInkCore `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4`, Zephyr `add26c03d61f469481fefca6256da82a3aff831a` und die [eingefrorenen Modul-Pins](baseline/zinkcore-west-resolved.yml).
+
+- Native Treiber-Harnesses 20/20 regulär und 20/20 mit ASan/UBSan. Host Release und ASan/UBSan je 7/7 CTest mit `-Werror`. Separater Bibliotheksbuild bestanden. LeakSanitizer war deaktiviert.
+- Vier unselektierte Läufe auf `native_sim/native/64` bei 10.000 Ticks/s je 21/21. Bei 32.768 Ticks/s 7/7 native CAD-Fälle. Die 14 älteren Fälle wurden separat mit `timeout 12 zephyr.exe "-test=<Suite>::<Test>"` ausgeführt. Neun bestanden. Fünf reproduzierten die bekannten Timing-Assertions aus [Simulator bei 32.768 Ticks/s](#simulator-bei-32768-tickss).
+- MeshCore-Regression mit 47 Manifesten und null Fehlern, 268/268 originalen ZInkCore-Hostfällen, 270/270 mit RX-Replay und 12/12 gespeicherten 0A-Image-Hashes.
+- 16/16 Companion-Pristine-Builds über `build-candidates.sh` mit `CMAKE_BUILD_PARALLEL_LEVEL=6`. Im Vergleich zu `0b59ede` belegen beim T1000-E MeshCore, MeshCore mit Ring und Dual ohne Ring je 128 B mehr Flash, Dual mit Ring 32 B mehr. M1 und Heltec bleiben bei denselben statischen Flash-, RAM- und gegebenenfalls IRAM-Werten. Die 16 Heltec-App- und MCUboot-Dateien stimmen mit den gespeicherten SHA-256-Werten überein. Alle 16 BIN- und UF2-Dateien von M1 und T1000-E ändern sich erwartungsgemäß. Keine neuen Build-Warnungen.
+- Aufgelöste Transport-, Kontakt-, Tick-, Heap- und Stackwerte gegen die jeweilige App-`.config` der Ausgangsrevision geprüft. `CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n` gilt in allen 16 App-Konfigurationen. Prüfung mit dem vom Build konfigurierten `CMAKE_OBJDUMP` und `--disassemble=<Symbol>`: `lora_radio_send` und `lora_radio_zc_send_async` in allen Varianten sowie `lora_radio_test_cw` auf M1/Heltec und `lr11xx_hal_write` auf T1000-E erreichen `zp_hw_refuse_tx`.
+
+Die Nacharbeit lief vollständig offline. Es gab keinen Gerätezugriff, kein Flashen und keine HF-Aussendung.

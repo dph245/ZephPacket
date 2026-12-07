@@ -28,12 +28,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("west", type=Path, help="Patched, built scratch West tree")
     irq_cases = ("lr1110-irq-race", "lr1110-irq-read", "lr1110-irq-status",
-                 "lr1110-irq-repeat", "lr1110-irq-incomplete")
+                 "lr1110-irq-repeat", "lr1110-irq-incomplete", "lr1110-irq-header-error")
     chip_cases = ("lr1110-command", "lr1110-clear", "lr1110-reset", "lr1110-rebuild",
                   "lr1110-cad-command", *irq_cases)
     parser.add_argument("case", choices=["lr1110", "lr1110-routing", *chip_cases,
                                          "spim", "spim-nss", "spim-display",
-                                         "spim-display-cache", "cad"])
+                                         "spim-display-cache", "spim-display-busy", "cad"])
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument("--sanitizers", action="store_true")
     parser.add_argument("--ticks", type=int, choices=[10000, 32768], default=10000)
@@ -51,6 +51,7 @@ def main():
                    f"#define CLEAR_CASE {int(args.case.endswith('clear'))}\n" + fixture)
     elif args.case.startswith("spim-display"):
         fixture = (f"#define DISPLAY_CASE\n#define CACHE_CASE {int(args.case.endswith('cache'))}\n"
+                   f"#define BUSY_CASE {int(args.case.endswith('busy'))}\n"
                    + fixture)
     elif args.case == "spim-nss":
         fixture = "#define NSS_CASE\n" + fixture
@@ -88,6 +89,8 @@ def main():
             "lr11xx_zc_cad_rx_arm",
         ])
         source = unit(radio / "cad.c", ["zp_hw_dio_arm?"]) + source
+        if args.case == "lr1110-irq-header-error":
+            source += unit(driver / "lr11xx_lora.c", ["lr11xx_sleep", "lr11xx_rx_read"])
         if chip_case and "static int lr11xx_config_recover(" in driver_source:
             fixture = "#define CHECKED_RECOVERY 1\n" + fixture
             source += unit(driver / "lr11xx_lora.c", ["lr11xx_hardware_reset?", "lr11xx_recover?",
@@ -119,7 +122,8 @@ def main():
         elif args.case.startswith("spim-display"):
             source += unit(zephyr / "drivers/mipi_dbi/mipi_dbi_spi.c", ["mipi_dbi_spi_release"])
             source += unit(zephyr / "include/zephyr/drivers/mipi_dbi.h", ["mipi_dbi_release"])
-            source += unit(zephyr / "drivers/display/ssd16xx.c", ["ssd16xx_write_cmd"])
+            source += unit(zephyr / "drivers/display/ssd16xx.c",
+                           ["ssd16xx_busy_wait", "ssd16xx_write_cmd", "ssd16xx_read_cmd"])
             display = args.west / "zephcore/helpers/ui/display.c"
             if "static bool epd_frame_cache_valid;" in display.read_text():
                 fixture = "#define DISPLAY_CACHE_VALIDITY 1\n" + fixture
