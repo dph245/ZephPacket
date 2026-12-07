@@ -1,0 +1,7 @@
+# ADR-0003 – Dienste, Transporte und Linklayer-Besitz
+
+**Entschieden am 7. Dezember 2026.**
+
+Companion, KISS, WA8DED, Administration und Monitoring sind logische Dienste. BLE, TCP und USB/Serial sind Adapter mit eindeutiger Dienstauswahl. Bestehende MeshCore-App-Verträge werden erhalten. Die konkrete Verfügbarkeit wird je Board und Build qualifiziert.
+
+Pro AX.25-Funkport arbeitet genau ein L2-Eigentümer. KISS überlässt ihn dem Host, WA8DED ZephPacket. Eine COM-Bridge bleibt optional und außerhalb des L2. BBS und Mailbox laufen auf einem externen Rechner. Details zu BLE-Profil, USB-Portzahl, TCP-Zugriff und Besitzwechsel stehen zur Qualifikation an. [Transporte](../TRANSPORTS.md)

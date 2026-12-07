@@ -1,0 +1,37 @@
+# Test- und Abnahmestrategie
+
+## Nachweise und Grenzen
+
+| Ebene | Nachweis |
+| --- | --- |
+| Native Hosttests | Deterministische Uhr, feste Seeds und unabhängige Bytevektoren für gültige/ungültige Fälle. Native Compiler mit ASan/UBSan, soweit verfügbar. Nicht ausgeführte Sanitizer explizit dokumentieren. |
+| Zephyr-Integration | Isolierte Baseline und Kandidat. Resolved Manifest, Toolchain, Buildoptionen, Boardrevision, Linker-Map und Testlauf speichern. Boardmanifest, vorhandene ZInkCore-Suite und Firmware-Layout nach Baseline erneut prüfen. |
+| Simuliertes Radio | Fake-Radio zeichnet jeden TX-Antrag und physischen TX-Start auf. Deterministische Störungen für TX-Completion, CAD, RX und Reset. Unabhängiger Airtime-Historienprüfer berechnet Maximum jedes gleitenden Fensters. |
+| Geräte- und Clienttests | Nur freigegebene Hardware und Anwendungen. Binäre Mitschnitte, Version, Transport, Profil und Richtung dokumentieren. Qualifikationsstand pro Board, Rolle und Transport ausweisen. |
+| HF und Betrieb | Separate Freigabe vor jeder Aussendung. Erst abgeschirmt oder leitungsgebunden, danach kontrollierter Pilot mit dokumentierter Funkkonfiguration und gesetzlichen Grenzen. Offline-Replay und SDR-Beobachtung sind eigene Nachweise. |
+
+Eine bestandene Phase dokumentiert Commit, Testbefehl, Ergebnis pro Gruppe, Rohbelege, Abweichungen, Restaufgaben und Entscheidung. Statuswerte sind **geplant**, **in Arbeit**, **in Abnahme**, **abgenommen** oder **blockiert**. Historische Nachweise mit Fremd-Firmware werden nicht als erfolgreiche ZephPacket-Abnahme gewertet.
+
+## Frame- und Legacy-Matrix
+
+| Eingang | Positive und negative Fälle | Geforderter Ausgang |
+| --- | --- | --- |
+| Reguläre AX.25-Frames | UI, I, S, U, P/F, SSID 0/15, C/H, maximaler Via-Pfad, FCS und Grenzlängen. Für Modulo 8 alle Sequenzwerte einschließlich Wraparound. | Bitgenauer Decode/Encode im aktiven Profil und eine AX.25-Zustellung. |
+| Defekte Bytes | Falsche FCS, PHY-Fehler, ungerade Rufzeichenbytes, ungültiges Padding, Endbit-Verstöße, fehlende Control-/PID-Bytes, Überlänge, fremde Versionen oder Typen. | Gezählt, keine aktive Zustellung und kein TX. Ausnahmefälle für Legacy bleiben dokumentiert und ändern den Default nicht stillschweigend. |
+| Reguläre MeshCore-Frames | Direct/Flood/Transport, 1-/2-/3-Byte-Hashes, ACK, Advert, Group, TRACE und CONTROL. | Gegen Baseline identische Bytes, erlaubte Nebenwirkungen und App-Verhalten, genau eine richtige Zustellung. |
+| Fremdframes an Legacy-Peers | ZephPacket-AX.25 an ungeänderte MeshCore-Companions/Repeater, MeshCore an unveränderte AXLoRaTNC-Geräte in KISS, DED, Digi und mit APRS-Auto-ACK. FCS-Treffer und mehrdeutige Klassifikation mit Offline-Daten prüfen. | Erfassung inhaltlich trennen in PHY-RX, Host-Ausgabe, geplante Antwort und beobachtete Aussendung. Jede unerwartete Host-Ausgabe, Antwort oder Weiterleitung bleibt als Befund der jeweiligen geprüften Kombination offen. |
+
+Mindestens 36 alphanumerische Startzeichen wie in der Evaluierung abdecken, mit unabhängig erzeugten ZephPacket-Golden-Vektoren. Mit FCS-Kollisionen im Testkorpus keinen zufälligen PHY-Effekt vortäuschen. Manipulierte Testframes nur im Offline-Harness oder ausdrücklich autorisierten Labormodus prüfen.
+
+## Funkplanung, Belastung und Ausfälle
+
+Vergleiche MeshCore-only und Dual bei gleicher Funk-/Verkehrskonfiguration. Simuliere mindestens leeren und dauerhaft ausgelasteten Kanal, dauerhaft volle Peer-Queue, gleichzeitigen Host-Disconnect, zu späten oder doppelten TX-Callback, CAD-busy, laufenden RX, Stromverlust rund um Budgetbuchung und Uhren-/Profilwechsel. Nach Reboot und unsicherem TX zählt dem Prüfer die konservative Airtime. Prüfe, dass Budgetverletzungen und direkte TX-Bypässe jeweils null bleiben. Fehlerszenarien erfordern für jeden angenommenen Auftrag höchstens einen tatsächlichen Start und genau einen Terminalstatus. AX.25-Retries sind neue, eindeutig referenzierte Aufträge.
+
+Für RF-Koexistenz pro SX1262- und LR1110-Board die 8- und 32-Symbol-Präambel im jeweils abgestimmten Profil in beide Richtungen prüfen. Continuous RX ist Ausgangspunkt. RX-Duty erst nach separat bestandener Messung freigeben. Messgrößen sind Zustellungen gegenüber gesendeten Versuchen, CAD-/Queue-/Budgetwartezeit, p50/p95/p99-Latenzen, echte Airtime, Link-RTT, ACK-/Retry-Raten, Forwarding, RSSI/SNR und Energie. Lastdauer, Zahl der Wiederholungen und Akzeptanzschwellen vor dem Versuch festschreiben. Keine beobachtete Abweichung ist zunächst ein endliches Versuchsergebnis. [Ausgangsbefund und RF-Matrix](../Evaluierung/abnahme.md)
+
+## Anwendungen und Transporte
+
+- **MeshCore:** vorhandene Companion-App mit denselben Kernabläufen über BLE, USB und auf Heltec separat über Wi-Fi. Connect, Subscribe, Nachrichten, Kontakte, Einstellungen, Disconnect, Neustart und gleichzeitiger AX.25-Verkehr. Repeater-Regressionsfälle prüfen gültiges Routing und unveränderte Firmware-Gegenstellen.
+- **KISS:** LinBPQ/BPQ32 über USB und TCP, BLE mit eindeutig benanntem Testclient oder Adapter. Framing über fragmentierte Streams, Escape, falsche Befehle, Queue-overflow, lange Pausen und Umschaltung. LinFBB über dokumentierten externen KISS-/BPQ-Pfad integrieren, mindestens eine Nachricht über erfolgreichen Connect in beide Richtungen.
+- **WA8DED/XPacket:** direkte COM-Verbindung mit festgeschriebener XPacket-Version, Initialisierung, Polling, Speichern/Neustart, Connect, binäre Nutzdaten in beide Richtungen, Disconnect, Rx-/Host-Reconnect und unterbrochene Gegenstelle. Anschluss optionaler Bridges separat bewerten.
+- **Gleichzeitigkeit:** je belegter Kombination mindestens einen vollständigen MeshCore-Ablauf parallel zu AX.25-Datenverkehr, danach Verbindung und Besitzwechsel. Ein AX.25-Rufzeichen erzeugt pro Paket höchstens die zum aktiven L2 gehörige Antwort. FCS, Protokollbytes und Fehlergrenzen bleiben auch unter Transport-Backpressure erhalten.
