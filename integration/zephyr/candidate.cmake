@@ -16,3 +16,7 @@ target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/tx_events.c"
                            "${CMAKE_CURRENT_LIST_DIR}/../../src/rx/classify.c"
                            "${CMAKE_CURRENT_LIST_DIR}/../../src/ax25/ax25.c")
 target_compile_definitions(app PRIVATE ZP_DUAL_PASSIVE=$<STREQUAL:${ZP_PROFILE},dual>)
+
+target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hardware/cad.c"
+                           "${CMAKE_CURRENT_LIST_DIR}/hardware/diagnostic.c")
+target_compile_definitions(app PRIVATE ZP_DIAG_RING=$<STREQUAL:$ENV{ZP_DIAG_RING},1>)

@@ -10,6 +10,11 @@ integration=$(cd -- "$(dirname -- "$0")" && pwd)
 repo=$(realpath "$integration/../..")
 west_dir=$(realpath -- "$1")
 board_selection=${2:-all}
+case "${ZP_DIAG_RING:-0}" in
+  0) suffix= ;;
+  1) suffix=-diag ;;
+  *) echo "ZP_DIAG_RING must be 0 or 1" >&2; exit 2 ;;
+esac
 case "$board_selection" in
   all|m1|t1000|heltec-ble|heltec-wifi) ;;
   *) exit 2 ;;
@@ -22,8 +27,22 @@ if [[ ! -f "$west_dir/.zephpacket-offline-candidate" ||
   exit 2
 fi
 cd "$west_dir"
-if ! git apply --check -R --directory=zephcore "$integration/zinkcore.patch" 2>/dev/null; then
-  git apply --directory=zephcore "$integration/zinkcore.patch"
+# The hardware patch replaces parts of the passive patch. Check the last
+# patch first so repeated builds do not try to reapply overlapping hunks.
+if ! git apply --check -R --directory=zephcore "$integration/hardware/zink.patch" 2>/dev/null; then
+  if ! git apply --check -R --directory=zephcore "$integration/zinkcore.patch" 2>/dev/null; then
+    git apply --directory=zephcore "$integration/zinkcore.patch"
+  fi
+  git apply --directory=zephcore "$integration/hardware/zink.patch"
+fi
+mkdir -p zephcore/patches/zephyr-new/include/zephyr/zephpacket
+cad_header=zephcore/patches/zephyr-new/include/zephyr/zephpacket/cad.h
+cmp -s "$integration/hardware/cad.h" "$cad_header" || cp "$integration/hardware/cad.h" "$cad_header"
+hw_patch=zephcore/patches/zephyr/9999-zephpacket-zz-hardware.patch
+if [[ -f "$hw_patch" ]]; then
+  cmp "$integration/hardware/zephyr.patch" "$hw_patch"
+else
+  cp "$integration/hardware/zephyr.patch" "$hw_patch"
 fi
 sx_patch=zephcore/patches/zephyr/9999-zephpacket-offline.patch
 if [[ -f "$sx_patch" ]]; then
@@ -62,7 +81,7 @@ for name in m1 t1000 heltec-ble heltec-wifi; do
       ;;
   esac
   for profile in meshcore dual; do
-    build="zp-$name-$profile"
+    build="zp-$name-$profile$suffix"
     ZP_CANDIDATE_PROFILE="$profile" west build -p always -b "$board" -d "$build" zephcore "${args[@]}" \
       >"$build.log" 2>&1 || { tail -60 "$build.log" >&2; exit 1; }
     echo "$build passed"

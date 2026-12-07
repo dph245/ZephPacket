@@ -159,3 +159,22 @@ Acht Pristine-Builds im isolierten West-Arbeitsbereich. Referenz ist `phase2-pas
 Die zwölf App-Artefakte (inklusive nRF-UF2) sind bytegleich mit den [gespeicherten Referenz-Hashes](phase2-zephyr/rx-artifacts.sha256). Auf M1 und T1000-E bleiben es je 350 Kontakte, auf Heltec 120. Der Simulatoradapter ist ausschließlich Teil der Zephyr-Tests. Für eine spätere Gerätebindung stehen Objektgrößen, Stack-Hochwasser und Heap-Tiefstand unter Last aus.
 
 Die vier Heltec-Bootloader des ersten Neubaus haben andere SHA-256-Werte als die archivierten MCUboot-Binärdateien. Der Espressif-Code `modules/hal/espressif/zephyr/common/soc_init.c` bettet den Kompilierzeitpunkt ein. Die vier neuen MCUboot-Images unterschieden sich untereinander im Zeitstempel und im angehängten ESP-Image-SHA-256. Im Paarvergleich mit den Referenzquellen und `SOURCE_DATE_EPOCH=1796601600 TZ=UTC` waren alle vier Heltec-App-/MCUboot-Paare und die zugehörigen Kconfig-Dateien bytegleich. Die ELF-Symboltabellen aller acht Apps enthalten keine Komponenten des Simulatoradapters. [Hashes des Reviewlaufs](phase2-zephyr/active-review-artifacts.sha256)
+
+## SPI-/DIO-Kandidat gegen die passive Referenz
+
+Gemessen aus 16 Pristine-Builds. Acht Companion-Profile wurden jeweils mit und ohne Ereignisring gebaut. Referenz ist das passende passive Profil auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. Angaben in Byte. Die RAM-Angabe bezeichnet beim Heltec die App-Linkerregion `dram0_0_seg`. Als Flash-Angabe dient die belegte Linkerregion `FLASH`. Die letzte Spalte nennt zusätzlich das Delta der App-Datei `zephyr.bin` beziehungsweise der signierten Heltec-App.
+
+| Profil | Passiv Flash / RAM | Kandidat ohne Ring Flash / RAM | Δ zur Referenz Flash / RAM | Kandidat mit Ring Flash / RAM | Δ durch Ring Flash / RAM | Δ App-Datei ohne Ring / zusätzlich durch Ring |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ThinkNode M1 MeshCore-only | 505.484 / 228.768 | 507.276 / 228.960 | +1.792 / +192 | 507.452 / 229.600 | +176 / +640 | +1.792 / +176 |
+| ThinkNode M1 Dual | 505.532 / 228.768 | 507.324 / 228.960 | +1.792 / +192 | 507.500 / 229.600 | +176 / +640 | +1.792 / +176 |
+| T1000-E MeshCore-only | 387.924 / 220.640 | 389.748 / 220.832 | +1.824 / +192 | 389.924 / 221.472 | +176 / +640 | +1.824 / +176 |
+| T1000-E Dual | 387.956 / 220.640 | 389.796 / 220.832 | +1.840 / +192 | 389.972 / 221.472 | +176 / +640 | +1.840 / +176 |
+| Heltec V3 BLE MeshCore-only | 654.244 / 294.664 | 654.260 / 294.896 | +16 / +232 | 654.260 / 295.544 | +0 / +648 | +16 / +0 |
+| Heltec V3 BLE Dual | 654.244 / 294.664 | 654.260 / 294.896 | +16 / +232 | 654.260 / 295.544 | +0 / +648 | +16 / +0 |
+| Heltec V3 Wi-Fi MeshCore-only | 879.540 / 335.904 | 879.556 / 336.136 | +16 / +232 | 879.556 / 336.784 | +0 / +648 | +16 / +0 |
+| Heltec V3 Wi-Fi Dual | 879.540 / 335.904 | 879.556 / 336.136 | +16 / +232 | 879.556 / 336.784 | +0 / +648 | +16 / +0 |
+
+Bei Heltec kommen in der App-Region `iram0_0_seg` in beiden Varianten je 60 B gegenüber der passiven Referenz hinzu. IROM und DROM sind eigene Adressabbildungen und im Linkerauszug separat aufgeführt. Die MCUboot-Binärdateien sind pro Profil zwischen Ring aus und Ring an bytegleich. Die konfigurierte Libc-Arena beträgt für Heltec BLE 104.212 B ohne und 103.564 B mit Ring. Für Heltec Wi-Fi sind es 62.972 B und 62.324 B. Die dedizierten DIO-Workqueues benötigen keine neuen Stackreservierungen. Alle aufgelösten App-Kconfig-Werte stimmen nach Normalisierung des West-Pfads mit der passiven Referenz überein. Kontakte bleiben bei 350 für M1 und T1000-E sowie 120 für Heltec. [Linker-, ELF-, Kconfig- und TX-Sperrenauszüge](phase2-zephyr/hardware-link-evidence.txt) · [SHA-256 der 32 App-, Bootloader- und UF2-Artefakte](phase2-zephyr/hardware-artifacts.sha256)
+
+Die 16 Ringplätze belegen im ELF 640 B. Die Zähler belegen in beiden Varianten 104 B. Der Unterschied der gesamten RAM-Region umfasst zusätzlich Verwaltungsvariablen und Alignment. Die Werte sind statische Buildmessungen. Heap-Tiefstände, Stack-Hochwasser und Geräte-Latenzen werden im [Geräteprüfplan](phase2-zephyr/HARDWARE_REVIEW.md#geräteabnahme-für-rx-und-cad-only) erhoben.

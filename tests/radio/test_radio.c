@@ -1367,8 +1367,54 @@ static void test_mixed_rolling_windows(void)
     check_windows(&device, config);
 }
 
+static struct zp_diag_record diagnostics[24];
+static size_t diagnostic_count;
+
+static void observe(const struct zp_diag_record *record)
+{
+    CHECK(diagnostic_count < sizeof(diagnostics) / sizeof(diagnostics[0]));
+    diagnostics[diagnostic_count++] = *record;
+}
+
+static void test_diagnostic_job_correlation(void)
+{
+    zp_radio radio;
+    fake device;
+    init(&radio, &device, config, dual);
+    zp_radio_set_diagnostics(&radio, observe);
+    const uint64_t sent = submit(&radio, ZP_RADIO_MESHCORE, ZP_RADIO_DATA, 10, 0, 1, 0, 0);
+    const uint64_t expired = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_DATA, 10, 0, 2, 0, 100);
+    step(&radio, &device, 1);
+    step(&radio, &device, 2); /* No duplicate duty-wait record. */
+    step(&radio, &device, 100);
+    result(&radio, expired, ZP_RADIO_NOT_SENT, ZP_RADIO_DEADLINE);
+    step(&radio, &device, 1000);
+    event(&radio, &device, 1002, ZP_RADIO_CAD_CLEAR, 0, 0);
+    event(&radio, &device, 1012, ZP_RADIO_TX_DONE, 1012, 10);
+    result(&radio, sent, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+    no_result(&radio);
+
+    const uint16_t kinds[] = {
+        ZP_DIAG_QUEUED, ZP_DIAG_QUEUED, ZP_DIAG_DUTY_WAIT, ZP_DIAG_DUTY_WAIT,
+        ZP_DIAG_DEADLINE, ZP_DIAG_NOT_SENT, ZP_DIAG_CAD_START, ZP_DIAG_CAD_CLEAR,
+        ZP_DIAG_TX_HANDOFF, ZP_DIAG_TX_DONE,
+    };
+    const uint64_t ids[] = {sent, expired, sent, expired, expired, expired, sent, sent, sent, sent};
+    CHECK(diagnostic_count == sizeof(kinds) / sizeof(kinds[0]));
+    for (size_t i = 0; i < diagnostic_count; ++i) {
+        CHECK(diagnostics[i].kind == kinds[i] && diagnostics[i].id == ids[i]);
+        CHECK(diagnostics[i].token == (i < 6 ? 0 : device.token));
+        CHECK(diagnostics[i].reserved_us == 10);
+        CHECK(diagnostics[i].charged_us == (i == 9 ? 10 : 0));
+        CHECK(!i || diagnostics[i - 1].time_us <= diagnostics[i].time_us);
+    }
+    CHECK(diagnostics[5].cause == ZP_RADIO_DEADLINE);
+    CHECK(diagnostics[9].cause == ZP_RADIO_COMPLETED);
+}
+
 int main(void)
 {
+    test_diagnostic_job_correlation();
     test_lifecycle();
     test_queues();
     test_faults();

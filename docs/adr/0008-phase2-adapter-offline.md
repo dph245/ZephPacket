@@ -1,6 +1,6 @@
 # ADR-0008 – Gemeinsamer Offline-Adapter für SX1262 und LR1110
 
-**7. Dezember 2026. P2-Korrektur zu `d48edee` zur unabhängigen Nachprüfung.** Die passive Basis ist `phase2-passive-reviewed` auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. [ADR 0006](0006-phase2-offline-kandidaten.md) und [ADR 0007](0007-phase2-meshcore-rx.md) gelten für die Geräte-Builds weiter.
+**7. Dezember 2026. P2-Korrektur auf `c3486de` unabhängig nachgeprüft und per `phase2-adapter-offline-reviewed` freigegeben. [ADR 0009](0009-phase2-hardware-binding.md) ergänzt die reale RX-/CAD-Bindung.** Die passive Basis ist `phase2-passive-reviewed` auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. [ADR 0006](0006-phase2-offline-kandidaten.md) und [ADR 0007](0007-phase2-meshcore-rx.md) gelten für die Geräte-Builds weiter.
 
 ## Entscheidung
 

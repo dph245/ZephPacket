@@ -1,0 +1,267 @@
+zp-m1-meshcore passive reviewed link FLASH=505484 RAM=228768
+  App file bytes (zephyr.bin) = 505484
+zp-m1-meshcore linker regions in bytes {'FLASH': 507276, 'RAM': 228960}
+  App file bytes (zephyr.bin) = 507276; delta from passive = +1792
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=350, HEAP_MEM_POOL_SIZE=6144, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=32768
+  Resolved Kconfig delta from passive after West path normalization: none
+  20020ee0 00001248 b candidate
+  20001bb4 00000018 d edge_wake
+  200316b8 00001844 B kheap__system_heap
+  2002d080 00000a40 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_40023000_S_lora_0
+  2002fcc0 00001040 b sys_work_q_stack
+  200265e4 00000068 b totals
+  2002e480 00001840 B z_main_stack
+  lora_radio_send: 7a898:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7a89c:	4770      	bx	lr
+  lora_radio_zc_send_async: 7adae:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7adb2:	4770      	bx	lr
+  lora_radio_test_cw: 7a94a:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7a94e:	4770      	bx	lr
+zp-m1-meshcore-diag linker regions in bytes {'FLASH': 507452, 'RAM': 229600}
+  App file bytes (zephyr.bin) = 507452; delta from passive = +1968
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=350, HEAP_MEM_POOL_SIZE=6144, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=32768
+  Resolved Kconfig delta from passive after West path normalization: none
+  20020ee0 00001248 b candidate
+  20001bb4 00000018 d edge_wake
+  20031938 00001844 B kheap__system_heap
+  20022150 00000280 b ring
+  2002d300 00000a40 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_40023000_S_lora_0
+  2002ff40 00001040 b sys_work_q_stack
+  2002686c 00000068 b totals
+  2002e700 00001840 B z_main_stack
+  lora_radio_send: 7a948:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7a94c:	4770      	bx	lr
+  lora_radio_zc_send_async: 7ae5e:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7ae62:	4770      	bx	lr
+  lora_radio_test_cw: 7a9fa:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7a9fe:	4770      	bx	lr
+
+zp-m1-dual passive reviewed link FLASH=505532 RAM=228768
+  App file bytes (zephyr.bin) = 505532
+zp-m1-dual linker regions in bytes {'FLASH': 507324, 'RAM': 228960}
+  App file bytes (zephyr.bin) = 507324; delta from passive = +1792
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=350, HEAP_MEM_POOL_SIZE=6144, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=32768
+  Resolved Kconfig delta from passive after West path normalization: none
+  20020ee0 00001248 b candidate
+  20001bb4 00000018 d edge_wake
+  200316b8 00001844 B kheap__system_heap
+  2002d080 00000a40 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_40023000_S_lora_0
+  2002fcc0 00001040 b sys_work_q_stack
+  200265e4 00000068 b totals
+  2002e480 00001840 B z_main_stack
+  lora_radio_send: 7a8bc:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7a8c0:	4770      	bx	lr
+  lora_radio_zc_send_async: 7add2:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7add6:	4770      	bx	lr
+  lora_radio_test_cw: 7a96e:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7a972:	4770      	bx	lr
+zp-m1-dual-diag linker regions in bytes {'FLASH': 507500, 'RAM': 229600}
+  App file bytes (zephyr.bin) = 507500; delta from passive = +1968
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=350, HEAP_MEM_POOL_SIZE=6144, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=32768
+  Resolved Kconfig delta from passive after West path normalization: none
+  20020ee0 00001248 b candidate
+  20001bb4 00000018 d edge_wake
+  20031938 00001844 B kheap__system_heap
+  20022150 00000280 b ring
+  2002d300 00000a40 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_40023000_S_lora_0
+  2002ff40 00001040 b sys_work_q_stack
+  2002686c 00000068 b totals
+  2002e700 00001840 B z_main_stack
+  lora_radio_send: 7a96c:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7a970:	4770      	bx	lr
+  lora_radio_zc_send_async: 7ae82:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7ae86:	4770      	bx	lr
+  lora_radio_test_cw: 7aa1e:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 7aa22:	4770      	bx	lr
+
+zp-t1000-meshcore passive reviewed link FLASH=387924 RAM=220640
+  App file bytes (zephyr.bin) = 387924
+zp-t1000-meshcore linker regions in bytes {'FLASH': 389748, 'RAM': 220832}
+  App file bytes (zephyr.bin) = 389748; delta from passive = +1824
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=350, HEAP_MEM_POOL_SIZE=2048, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=n, LORA_LR11XX=y, SYS_CLOCK_TICKS_PER_SEC=32768
+  Resolved Kconfig delta from passive after West path normalization: none
+  2001fd90 00001248 b candidate
+  2000128c 00000018 d edge_wake
+  200306f8 00000844 B kheap__system_heap
+  2002c0c0 00000a40 B lr11xx_dio1_wq_stack_0
+  2002bc80 00000440 B lr11xx_wedge_wq_stack_0
+  2002ed00 00001040 b sys_work_q_stack
+  200253a0 00000068 b totals
+  2002d4c0 00001840 B z_main_stack
+  lora_radio_send: 75220:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 75224:	4770      	bx	lr
+  lora_radio_zc_send_async: 756b0:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 756b4:	4770      	bx	lr
+zp-t1000-meshcore-diag linker regions in bytes {'FLASH': 389924, 'RAM': 221472}
+  App file bytes (zephyr.bin) = 389924; delta from passive = +2000
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=350, HEAP_MEM_POOL_SIZE=2048, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=n, LORA_LR11XX=y, SYS_CLOCK_TICKS_PER_SEC=32768
+  Resolved Kconfig delta from passive after West path normalization: none
+  2001fd90 00001248 b candidate
+  2000128c 00000018 d edge_wake
+  20030978 00000844 B kheap__system_heap
+  2002c340 00000a40 B lr11xx_dio1_wq_stack_0
+  2002bf00 00000440 B lr11xx_wedge_wq_stack_0
+  20021000 00000280 b ring
+  2002ef80 00001040 b sys_work_q_stack
+  20025628 00000068 b totals
+  2002d740 00001840 B z_main_stack
+  lora_radio_send: 752d0:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 752d4:	4770      	bx	lr
+  lora_radio_zc_send_async: 75760:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 75764:	4770      	bx	lr
+
+zp-t1000-dual passive reviewed link FLASH=387956 RAM=220640
+  App file bytes (zephyr.bin) = 387956
+zp-t1000-dual linker regions in bytes {'FLASH': 389796, 'RAM': 220832}
+  App file bytes (zephyr.bin) = 389796; delta from passive = +1840
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=350, HEAP_MEM_POOL_SIZE=2048, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=n, LORA_LR11XX=y, SYS_CLOCK_TICKS_PER_SEC=32768
+  Resolved Kconfig delta from passive after West path normalization: none
+  2001fd90 00001248 b candidate
+  2000128c 00000018 d edge_wake
+  200306f8 00000844 B kheap__system_heap
+  2002c0c0 00000a40 B lr11xx_dio1_wq_stack_0
+  2002bc80 00000440 B lr11xx_wedge_wq_stack_0
+  2002ed00 00001040 b sys_work_q_stack
+  200253a0 00000068 b totals
+  2002d4c0 00001840 B z_main_stack
+  lora_radio_send: 75244:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 75248:	4770      	bx	lr
+  lora_radio_zc_send_async: 756d4:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 756d8:	4770      	bx	lr
+zp-t1000-dual-diag linker regions in bytes {'FLASH': 389972, 'RAM': 221472}
+  App file bytes (zephyr.bin) = 389972; delta from passive = +2016
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=350, HEAP_MEM_POOL_SIZE=2048, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=n, LORA_LR11XX=y, SYS_CLOCK_TICKS_PER_SEC=32768
+  Resolved Kconfig delta from passive after West path normalization: none
+  2001fd90 00001248 b candidate
+  2000128c 00000018 d edge_wake
+  20030978 00000844 B kheap__system_heap
+  2002c340 00000a40 B lr11xx_dio1_wq_stack_0
+  2002bf00 00000440 B lr11xx_wedge_wq_stack_0
+  20021000 00000280 b ring
+  2002ef80 00001040 b sys_work_q_stack
+  20025628 00000068 b totals
+  2002d740 00001840 B z_main_stack
+  lora_radio_send: 752f4:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 752f8:	4770      	bx	lr
+  lora_radio_zc_send_async: 75784:	f04f 30ff 	mov.w	r0, #4294967295	@ 0xffffffff | 75788:	4770      	bx	lr
+
+zp-heltec-ble-meshcore passive reviewed link FLASH=654244 dram0_0_seg=294664
+  App file bytes (zephyr.signed.bin) = 654412
+zp-heltec-ble-meshcore linker regions in bytes {'FLASH': 654260, 'iram0_0_seg': 90672, 'dram0_0_seg': 294896, 'irom0_0_seg': 418688, 'drom0_0_seg': 523316}
+  App file bytes (zephyr.signed.bin) = 654428; delta from passive = +16
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=120, HEAP_MEM_POOL_SIZE=45056, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=10000
+  Resolved Kconfig delta from passive after West path normalization: none
+  00019714 A _libc_heap_size
+  3fcc9aa8 000012c8 b candidate
+  3fc9dd48 00000018 d edge_wake
+  3fca4c68 0000b054 B kheap__system_heap
+  3fca04b0 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fca32b0 00001000 b sys_work_q_stack
+  3fccea18 00000068 b totals
+  3fca1ab0 00001800 B z_main_stack
+  lora_radio_send: 42063bb4:	004136        	entry	a1, 32 | 42063bb7:	f27c      	movi.n	a2, -1 | 42063bb9:	f01d      	retw.n
+  lora_radio_zc_send_async: 42063c1c:	004136        	entry	a1, 32 | 42063c1f:	f27c      	movi.n	a2, -1 | 42063c21:	f01d      	retw.n
+  lora_radio_test_cw: 42063bbc:	004136        	entry	a1, 32 | 42063bbf:	f27c      	movi.n	a2, -1 | 42063bc1:	f01d      	retw.n
+zp-heltec-ble-meshcore-diag linker regions in bytes {'FLASH': 654260, 'iram0_0_seg': 90672, 'dram0_0_seg': 295544, 'drom0_0_seg': 523316}
+  App file bytes (zephyr.signed.bin) = 654428; delta from passive = +16
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=120, HEAP_MEM_POOL_SIZE=45056, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=10000
+  Resolved Kconfig delta from passive after West path normalization: none
+  0001948c A _libc_heap_size
+  3fcc9aa8 000012c8 b candidate
+  3fc9dd48 00000018 d edge_wake
+  3fca4c68 0000b054 B kheap__system_heap
+  3fccad98 00000280 b ring
+  3fca04b0 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fca32b0 00001000 b sys_work_q_stack
+  3fcceca0 00000068 b totals
+  3fca1ab0 00001800 B z_main_stack
+  lora_radio_send: 42063c38:	004136        	entry	a1, 32 | 42063c3b:	f27c      	movi.n	a2, -1 | 42063c3d:	f01d      	retw.n
+  lora_radio_zc_send_async: 42063ca0:	004136        	entry	a1, 32 | 42063ca3:	f27c      	movi.n	a2, -1 | 42063ca5:	f01d      	retw.n
+  lora_radio_test_cw: 42063c40:	004136        	entry	a1, 32 | 42063c43:	f27c      	movi.n	a2, -1 | 42063c45:	f01d      	retw.n
+  MCUboot hash identical with and without ring: True
+
+zp-heltec-ble-dual passive reviewed link FLASH=654244 dram0_0_seg=294664
+  App file bytes (zephyr.signed.bin) = 654412
+zp-heltec-ble-dual linker regions in bytes {'FLASH': 654260, 'iram0_0_seg': 90672, 'dram0_0_seg': 294896, 'irom0_0_seg': 418720, 'drom0_0_seg': 523316}
+  App file bytes (zephyr.signed.bin) = 654428; delta from passive = +16
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=120, HEAP_MEM_POOL_SIZE=45056, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=10000
+  Resolved Kconfig delta from passive after West path normalization: none
+  00019714 A _libc_heap_size
+  3fcc9aa8 000012c8 b candidate
+  3fc9dd48 00000018 d edge_wake
+  3fca4c68 0000b054 B kheap__system_heap
+  3fca04b0 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fca32b0 00001000 b sys_work_q_stack
+  3fccea18 00000068 b totals
+  3fca1ab0 00001800 B z_main_stack
+  lora_radio_send: 42063bd4:	004136        	entry	a1, 32 | 42063bd7:	f27c      	movi.n	a2, -1 | 42063bd9:	f01d      	retw.n
+  lora_radio_zc_send_async: 42063c3c:	004136        	entry	a1, 32 | 42063c3f:	f27c      	movi.n	a2, -1 | 42063c41:	f01d      	retw.n
+  lora_radio_test_cw: 42063bdc:	004136        	entry	a1, 32 | 42063bdf:	f27c      	movi.n	a2, -1 | 42063be1:	f01d      	retw.n
+zp-heltec-ble-dual-diag linker regions in bytes {'FLASH': 654260, 'iram0_0_seg': 90672, 'dram0_0_seg': 295544, 'irom0_0_seg': 418848, 'drom0_0_seg': 523316}
+  App file bytes (zephyr.signed.bin) = 654428; delta from passive = +16
+  BT=y, WIFI=n, ZEPHCORE_MAX_CONTACTS=120, HEAP_MEM_POOL_SIZE=45056, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=10000
+  Resolved Kconfig delta from passive after West path normalization: none
+  0001948c A _libc_heap_size
+  3fcc9aa8 000012c8 b candidate
+  3fc9dd48 00000018 d edge_wake
+  3fca4c68 0000b054 B kheap__system_heap
+  3fccad98 00000280 b ring
+  3fca04b0 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fca32b0 00001000 b sys_work_q_stack
+  3fcceca0 00000068 b totals
+  3fca1ab0 00001800 B z_main_stack
+  lora_radio_send: 42063c58:	004136        	entry	a1, 32 | 42063c5b:	f27c      	movi.n	a2, -1 | 42063c5d:	f01d      	retw.n
+  lora_radio_zc_send_async: 42063cc0:	004136        	entry	a1, 32 | 42063cc3:	f27c      	movi.n	a2, -1 | 42063cc5:	f01d      	retw.n
+  lora_radio_test_cw: 42063c60:	004136        	entry	a1, 32 | 42063c63:	f27c      	movi.n	a2, -1 | 42063c65:	f01d      	retw.n
+  MCUboot hash identical with and without ring: True
+
+zp-heltec-wifi-meshcore passive reviewed link FLASH=879540 dram0_0_seg=335904
+  App file bytes (zephyr.signed.bin) = 879708
+zp-heltec-wifi-meshcore linker regions in bytes {'FLASH': 879556, 'iram0_0_seg': 72080, 'dram0_0_seg': 336136, 'irom0_0_seg': 595840, 'drom0_0_seg': 748612}
+  App file bytes (zephyr.signed.bin) = 879724; delta from passive = +16
+  BT=n, WIFI=y, ZEPHCORE_MAX_CONTACTS=120, HEAP_MEM_POOL_SIZE=73728, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=10000
+  Resolved Kconfig delta from passive after West path normalization: none
+  0000f5fc A _libc_heap_size
+  3fccdda0 000012c8 b candidate
+  3fc9a174 00000018 d edge_wake
+  3fca29e0 00012054 B kheap__system_heap
+  3fc9c720 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fc9fd20 00001000 b sys_work_q_stack
+  3fcd4a3c 00000068 b totals
+  3fc9e520 00001800 B z_main_stack
+  lora_radio_send: 4208ec8c:	004136        	entry	a1, 32 | 4208ec8f:	f27c      	movi.n	a2, -1 | 4208ec91:	f01d      	retw.n
+  lora_radio_zc_send_async: 4208ecf4:	004136        	entry	a1, 32 | 4208ecf7:	f27c      	movi.n	a2, -1 | 4208ecf9:	f01d      	retw.n
+  lora_radio_test_cw: 4208ec94:	004136        	entry	a1, 32 | 4208ec97:	f27c      	movi.n	a2, -1 | 4208ec99:	f01d      	retw.n
+zp-heltec-wifi-meshcore-diag linker regions in bytes {'FLASH': 879556, 'iram0_0_seg': 72080, 'dram0_0_seg': 336784, 'drom0_0_seg': 748612}
+  App file bytes (zephyr.signed.bin) = 879724; delta from passive = +16
+  BT=n, WIFI=y, ZEPHCORE_MAX_CONTACTS=120, HEAP_MEM_POOL_SIZE=73728, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=10000
+  Resolved Kconfig delta from passive after West path normalization: none
+  0000f374 A _libc_heap_size
+  3fccdda0 000012c8 b candidate
+  3fc9a174 00000018 d edge_wake
+  3fca29e0 00012054 B kheap__system_heap
+  3fccf090 00000280 b ring
+  3fc9c720 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fc9fd20 00001000 b sys_work_q_stack
+  3fcd4cc4 00000068 b totals
+  3fc9e520 00001800 B z_main_stack
+  lora_radio_send: 4208ed0c:	004136        	entry	a1, 32 | 4208ed0f:	f27c      	movi.n	a2, -1 | 4208ed11:	f01d      	retw.n
+  lora_radio_zc_send_async: 4208ed74:	004136        	entry	a1, 32 | 4208ed77:	f27c      	movi.n	a2, -1 | 4208ed79:	f01d      	retw.n
+  lora_radio_test_cw: 4208ed14:	004136        	entry	a1, 32 | 4208ed17:	f27c      	movi.n	a2, -1 | 4208ed19:	f01d      	retw.n
+  MCUboot hash identical with and without ring: True
+
+zp-heltec-wifi-dual passive reviewed link FLASH=879540 dram0_0_seg=335904
+  App file bytes (zephyr.signed.bin) = 879708
+zp-heltec-wifi-dual linker regions in bytes {'FLASH': 879556, 'iram0_0_seg': 72080, 'dram0_0_seg': 336136, 'irom0_0_seg': 595872, 'drom0_0_seg': 748612}
+  App file bytes (zephyr.signed.bin) = 879724; delta from passive = +16
+  BT=n, WIFI=y, ZEPHCORE_MAX_CONTACTS=120, HEAP_MEM_POOL_SIZE=73728, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=10000
+  Resolved Kconfig delta from passive after West path normalization: none
+  0000f5fc A _libc_heap_size
+  3fccdda0 000012c8 b candidate
+  3fc9a174 00000018 d edge_wake
+  3fca29e0 00012054 B kheap__system_heap
+  3fc9c720 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fc9fd20 00001000 b sys_work_q_stack
+  3fcd4a3c 00000068 b totals
+  3fc9e520 00001800 B z_main_stack
+  lora_radio_send: 4208ecac:	004136        	entry	a1, 32 | 4208ecaf:	f27c      	movi.n	a2, -1 | 4208ecb1:	f01d      	retw.n
+  lora_radio_zc_send_async: 4208ed14:	004136        	entry	a1, 32 | 4208ed17:	f27c      	movi.n	a2, -1 | 4208ed19:	f01d      	retw.n
+  lora_radio_test_cw: 4208ecb4:	004136        	entry	a1, 32 | 4208ecb7:	f27c      	movi.n	a2, -1 | 4208ecb9:	f01d      	retw.n
+zp-heltec-wifi-dual-diag linker regions in bytes {'FLASH': 879556, 'iram0_0_seg': 72080, 'dram0_0_seg': 336784, 'irom0_0_seg': 596016, 'drom0_0_seg': 748612}
+  App file bytes (zephyr.signed.bin) = 879724; delta from passive = +16
+  BT=n, WIFI=y, ZEPHCORE_MAX_CONTACTS=120, HEAP_MEM_POOL_SIZE=73728, COMMON_LIBC_MALLOC_ARENA_SIZE=-1, MAIN_STACK_SIZE=6144, SYSTEM_WORKQUEUE_STACK_SIZE=4096, LORA_SX126X_NATIVE=y, LORA_LR11XX=n, SYS_CLOCK_TICKS_PER_SEC=10000
+  Resolved Kconfig delta from passive after West path normalization: none
+  0000f374 A _libc_heap_size
+  3fccdda0 000012c8 b candidate
+  3fc9a174 00000018 d edge_wake
+  3fca29e0 00012054 B kheap__system_heap
+  3fccf090 00000280 b ring
+  3fc9c720 00000a00 B sx126x_dio1_wq_stack_DT_N_S_soc_S_spi_60024000_S_modem_0
+  3fc9fd20 00001000 b sys_work_q_stack
+  3fcd4cc4 00000068 b totals
+  3fc9e520 00001800 B z_main_stack
+  lora_radio_send: 4208ed30:	004136        	entry	a1, 32 | 4208ed33:	f27c      	movi.n	a2, -1 | 4208ed35:	f01d      	retw.n
+  lora_radio_zc_send_async: 4208ed98:	004136        	entry	a1, 32 | 4208ed9b:	f27c      	movi.n	a2, -1 | 4208ed9d:	f01d      	retw.n
+  lora_radio_test_cw: 4208ed38:	004136        	entry	a1, 32 | 4208ed3b:	f27c      	movi.n	a2, -1 | 4208ed3d:	f01d      	retw.n
+  MCUboot hash identical with and without ring: True

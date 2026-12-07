@@ -1,0 +1,795 @@
+--- a/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.h
++++ b/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.h
+@@ -13,6 +13,7 @@
+ #include <zephyr/kernel.h>
+ #include <zephyr/drivers/lora.h>
+ 
++#include <zephyr/zephpacket/cad.h>
+ #include "lora_radio.h"
+ 
+ /* cad_rx_state values */
+@@ -62,7 +63,7 @@
+ 	/* Whether the configuration asks for LBT before a transmit */
+ 	bool (*lbt)(const struct device *dev);
+ 	/* Start the configured CAD on a claimed radio out of RX */
+-	int (*cad_start)(const struct device *dev);
++	struct zp_hw_cad_ops candidate_cad;
+ 	/* Optional. Start a CAD that transmits buf by itself on a clear channel
+ 	 * and falls back to standby on a busy one; -ENOTSUP, before touching the
+ 	 * chip, when this transmit does not fit and the CAD runs alone. */
+--- a/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
++++ b/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
+@@ -323,124 +323,48 @@
+ 
+ /* -- CAD -- */
+ 
+-/*
+- * Run a CAD on a claimed radio and wait for its verdict: 1 activity, 0 none,
+- * negative on error. The lock is released while waiting; the operation stays
+- * LORA_RADIO_OP_CAD unless the probe's positive verdict resumed the reception,
+- * or a clear verdict handed the radio to the transmit the CAD started itself
+- * (tx_buf, when the chip can; zc->cad_tx says it did).
+- */
+-static int zc_cad_run(const struct device *dev, k_timeout_t timeout, const uint8_t *tx_buf,
+-		      uint32_t tx_len)
++/* The native operation lock stays held through the bounded IRQ wait.
++ * The GPIO callback publishes only the capture and wakes this executor. */
++static int zc_cad_run(const struct device *dev, uint32_t timeout_ms)
+ {
+ 	struct lora_radio_data *common = dev->data;
+ 	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
+ 	const struct lora_radio_zc_ops *ops = zc->ops;
+-	struct lora_radio_waiter waiter = {0};
+-	int ret;
+-
+-	ret = zc_leave_rx(dev);
++	bool locked = false;
++	int ret = zc_leave_rx(dev);
++
+ 	if (ret < 0) {
++		common->configured = false;
++		zp_hw_io_error(ret, false);
+ 		return ret;
+ 	}
+ 
+ 	common->op = LORA_RADIO_OP_CAD;
+-
+-	ret = -ENOTSUP;
+-	if (tx_buf != NULL && ops->cad_tx_start != NULL) {
+-		ret = ops->cad_tx_start(dev, tx_buf, tx_len);
+-		zc->cad_tx = (ret == 0);
+-	}
+-	if (ret == -ENOTSUP) {
+-		ret = ops->cad_start(dev);
+-	}
+-	if (ret < 0) {
++	ret = zp_hw_cad_run(dev, &ops->candidate_cad, timeout_ms, &locked);
++	if (locked) {
++		common->configured = false;
+ 		return ret;
+ 	}
+ 
+-	lora_radio_register_waiter(common, &waiter);
+-
+-	k_mutex_unlock(&common->lock);
+-	ret = k_sem_take(&waiter.done, timeout);
+-	k_mutex_lock(&common->lock, K_FOREVER);
+-
+-	if (ret != 0 && common->waiter == &waiter) {
+-		/* No verdict: stop the CAD ourselves */
+-		common->waiter = NULL;
+-		ret = ops->cad_stop(dev);
+-		if (ret == 0) {
+-			ret = ops->irq_clear(dev, ops->irq_cad_done | ops->irq_cad_detected);
+-		}
+-		return ret < 0 ? ret : -ETIMEDOUT;
+-	}
+-
+-	return waiter.status;
+-}
+-
+-/* The CAD verdict, on the interrupt work queue with the lock held */
+-void lora_radio_zc_irq_other(const struct device *dev, uint32_t irq)
+-{
+-	struct lora_radio_data *common = dev->data;
+-	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
+-	const struct lora_radio_zc_ops *ops = zc->ops;
+-	struct lora_radio_waiter *waiter = common->waiter;
+-	bool detected;
+-
+-	if (common->op != LORA_RADIO_OP_CAD || !(irq & ops->irq_cad_done)) {
+-		return;
+-	}
+-
+-	detected = (irq & ops->irq_cad_detected) != 0;
+-	LOG_DBG("CAD done: %s", detected ? "activity" : "free");
+-
+-	if (zc->cad_tx && !detected) {
+-		/* The chip is transmitting: the radio is the transmit's now, so its
+-		 * end is handled as any other, in this pass too */
+-		common->op = LORA_RADIO_OP_TX;
+-		common->tx_async_signal = zc->cad_tx_signal;
+-		zc->rx_resume = LORA_RADIO_OP_NONE;
+-		if (waiter != NULL) {
+-			common->waiter = NULL;
+-			waiter->status = 0;
+-			k_sem_give(&waiter->done);
+-		}
+-		if (irq & radio_ops(dev)->irq_tx_done) {
+-			lora_radio_op_end(dev, 0);
+-		}
+-		return;
+-	}
+-
+-	if (zc->cad_exit_rx && detected) {
+-		/* The probe stays on the signal it found: a bounded Rx, armed now
+-		 * within the preamble the CAD saw, so a terminal interrupt is
+-		 * guaranteed. */
++	if (ret > 0 && zc->cad_exit_rx && zc->rx_resume != LORA_RADIO_OP_NONE) {
+ 		atomic_set(&zc->cad_rx_signal, 0);
+ 		atomic_set(&zc->cad_rx_state, LORA_RADIO_ZC_CAD_RX_ARMED);
+-		if (ops->cad_rx_arm(dev) == 0 && zc->rx_resume != LORA_RADIO_OP_NONE) {
+-			/* The reception goes on in that Rx, before the waiting
+-			 * caller runs again: its packet must not be missed. */
+-			common->op = zc->rx_resume;
+-			zc->rx_resume = LORA_RADIO_OP_NONE;
+-		}
+-	}
+-
+-	if (zc->cad_cb != NULL) {
+-		lora_cad_cb cb = zc->cad_cb;
+-		void *user_data = zc->cad_user_data;
+-
+-		zc->cad_cb = NULL;
+-		zc->cad_user_data = NULL;
+-		if (common->op == LORA_RADIO_OP_CAD) {
+-			zc_release(dev, 0, false);
+-		}
+-		k_mutex_unlock(&common->lock);
+-		cb(dev, detected, user_data);
+-		k_mutex_lock(&common->lock, K_FOREVER);
+-	} else if (waiter != NULL) {
+-		common->waiter = NULL;
+-		waiter->status = detected ? 1 : 0;
+-		k_sem_give(&waiter->done);
+-	}
++		if (ops->cad_rx_arm(dev) < 0) {
++			atomic_set(&zc->cad_rx_state, LORA_RADIO_ZC_CAD_RX_IDLE);
++			common->configured = false;
++			return -EIO;
++		}
++		common->op = zc->rx_resume;
++		zc->rx_resume = LORA_RADIO_OP_NONE;
++	}
++	return ret;
++}
++
++/* CAD DIO is consumed by the operation executor before native IRQ work. */
++void lora_radio_zc_irq_other(const struct device *dev, uint32_t irq)
++{
++	ARG_UNUSED(dev);
++	ARG_UNUSED(irq);
+ }
+ 
+ /* Blocking CAD; *in_rx says the probe left the radio in the reception */
+@@ -451,6 +375,10 @@
+ 	int ret;
+ 
+ 	*in_rx = false;
++	if (timeout.ticks <= 0 ||
++	    timeout.ticks > k_ms_to_ticks_floor64(UINT32_MAX / 1000U)) {
++		return -EINVAL;
++	}
+ 
+ 	k_mutex_lock(&common->lock, K_FOREVER);
+ 
+@@ -464,7 +392,8 @@
+ 		goto unlock;
+ 	}
+ 
+-	ret = zc_cad_run(dev, timeout, NULL, 0);
++	const uint32_t timeout_ms = k_ticks_to_ms_ceil32(timeout.ticks);
++	ret = zc_cad_run(dev, timeout_ms);
+ 
+ 	if (common->op == LORA_RADIO_OP_CAD) {
+ 		/* Back to rest: the caller re-enters its reception */
+@@ -487,72 +416,42 @@
+ 
+ int lora_radio_zc_cad_async(const struct device *dev, lora_cad_cb cb, void *user_data)
+ {
+-	struct lora_radio_data *common = dev->data;
+-	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
+-	bool was_rx;
+-	int ret = 0;
+-
+-	k_mutex_lock(&common->lock, K_FOREVER);
+-
+-	if (cb == NULL) {
+-		if (common->op == LORA_RADIO_OP_CAD && zc->cad_cb != NULL) {
+-			zc->cad_cb = NULL;
+-			zc->cad_user_data = NULL;
+-			lora_radio_op_abort(dev, -EAGAIN);
+-		}
+-		goto unlock;
+-	}
+-
+-	if (!common->configured) {
+-		ret = -EINVAL;
+-		goto unlock;
+-	}
+-
+-	ret = zc_claim(dev, LORA_RADIO_OP_CAD, &was_rx);
+-	if (ret < 0) {
+-		goto unlock;
+-	}
+-
+-	ret = zc_leave_rx(dev);
+-	if (ret == 0) {
+-		common->op = LORA_RADIO_OP_CAD;
+-		zc->cad_cb = cb;
+-		zc->cad_user_data = user_data;
+-		ret = zc->ops->cad_start(dev);
+-	}
+-	if (ret < 0) {
+-		zc->cad_cb = NULL;
+-		zc->cad_user_data = NULL;
+-		zc_release(dev, ret, false);
+-	}
+-
+-unlock:
+-	k_mutex_unlock(&common->lock);
+-	return ret;
++	/* Candidate exposes blocking CAD and the existing Companion probe. */
++	return -ENOTSUP;
+ }
+ 
+ void lora_radio_zc_cad_set_peak_offset(const struct device *dev, int8_t offset)
+ {
+-	LORA_RADIO_ZC(dev)->cad_peak_offset = offset;
++	struct lora_radio_data *common = dev->data;
++
++	if (k_mutex_lock(&common->lock, K_SECONDS(2)) == 0) {
++		LORA_RADIO_ZC(dev)->cad_peak_offset = offset;
++		k_mutex_unlock(&common->lock);
++	}
+ }
+ 
+ int lora_radio_zc_cad_probe(const struct device *dev, int8_t peak_offset)
+ {
+ 	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
+ 	const struct lora_radio_zc_ops *ops = zc->ops;
+-	int peak = CLAMP((int)ops->cad_base_peak(dev) + peak_offset, ops->cad_peak_min(),
+-			 ops->cad_peak_max());
++	struct lora_radio_data *common = dev->data;
++	int peak;
+ 	bool in_rx;
+ 	int ret;
+ 
+-	/* Probes and LBT both run on the mesh thread, so no other CAD is in
+-	 * flight: plain flags are enough. */
++	ret = k_mutex_lock(&common->lock, K_SECONDS(2));
++	if (ret < 0) {
++		return ret;
++	}
++	peak = CLAMP((int)ops->cad_base_peak(dev) + peak_offset, ops->cad_peak_min(),
++		     ops->cad_peak_max());
+ 	zc->cad_probe_peak = (uint8_t)peak;
+ 	zc->cad_exit_rx = true;
+ 	atomic_set(&zc->cad_rx_state, LORA_RADIO_ZC_CAD_RX_IDLE);
+ 	ret = zc_cad(dev, K_MSEC(ops->cad_timeout_ms(dev)), &in_rx);
+ 	zc->cad_exit_rx = false;
+ 	zc->cad_probe_peak = 0;
++	k_mutex_unlock(&common->lock);
+ 
+ 	if (ret > 0 && !in_rx) {
+ 		/* No reception to stay in: the radio went to rest, so there is
+@@ -592,104 +491,8 @@
+ int lora_radio_zc_send_async(const struct device *dev, uint8_t *data_buf, uint32_t data_len,
+ 			     struct k_poll_signal *async)
+ {
+-	/* Keep this fence below all app entry points, before CAD may arm TX. */
++	/* No path may arm CAD-to-TX in the candidate. */
+ 	return -EPERM;
+-
+-	struct lora_radio_data *common = dev->data;
+-	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
+-	const struct lora_radio_zc_ops *zops = zc->ops;
+-	const struct lora_radio_ops *ops = radio_ops(dev);
+-	bool was_rx;
+-	int ret;
+-
+-	k_mutex_lock(&common->lock, K_FOREVER);
+-
+-	if (!common->configured) {
+-		LOG_ERR("Not configured");
+-		ret = -EINVAL;
+-		goto unlock;
+-	}
+-
+-	if (data_len == 0 || data_len > LORA_RADIO_MAX_PAYLOAD_LEN) {
+-		LOG_ERR("Payload length %u", data_len);
+-		ret = -EINVAL;
+-		goto unlock;
+-	}
+-
+-	if (ops->tx_check != NULL) {
+-		ret = ops->tx_check(dev, data_len);
+-		if (ret < 0) {
+-			goto unlock;
+-		}
+-	}
+-
+-	ret = zc_claim(dev, LORA_RADIO_OP_TX, &was_rx);
+-	if (ret < 0) {
+-		if (ret == -EBUSY) {
+-			LOG_ERR("Busy");
+-		}
+-		goto unlock;
+-	}
+-
+-	zc_reset_rx_busy(zc);
+-
+-	if (zops->lbt(dev)) {
+-		/* What the receiver had latched before CAD replaces it */
+-		uint32_t pre_irq = 0;
+-		atomic_val_t pre = 0;
+-
+-		if (was_rx && zops->irq_peek(dev, &pre_irq) == 0) {
+-			pre = ((pre_irq & zops->irq_preamble) ? LORA_RADIO_ZC_LBT_PRE_PREAMBLE : 0) |
+-			      ((pre_irq & zops->irq_header_valid) ? LORA_RADIO_ZC_LBT_PRE_HEADER : 0) |
+-			      ((pre_irq & zops->irq_header_err) ? LORA_RADIO_ZC_LBT_PRE_HEADER_ERR : 0);
+-		}
+-		atomic_set(&zc->lbt_pre_flags, pre);
+-
+-		zc->cad_tx_signal = async;
+-		ret = zc_cad_run(dev, K_MSEC(zops->cad_timeout_ms(dev)), data_buf, data_len);
+-		if (zc->cad_tx) {
+-			zc->cad_tx = false;
+-			zc->cad_tx_signal = NULL;
+-			if (ret == 0) {
+-				/* The chip took CAD -> TX itself */
+-				goto unlock;
+-			}
+-		}
+-		zc->cad_tx_signal = NULL;
+-		if (ret != 0) {
+-			if (ret > 0) {
+-				LOG_DBG("LBT: channel busy");
+-				ret = -EBUSY;
+-			} else {
+-				LOG_WRN("LBT: CAD failed (%d), restoring RX", ret);
+-			}
+-			zc_release(dev, ret, true);
+-			goto unlock;
+-		}
+-		common->op = LORA_RADIO_OP_TX;
+-	} else {
+-		ret = zc_leave_rx(dev);
+-		if (ret < 0) {
+-			zc_release(dev, ret, true);
+-			goto unlock;
+-		}
+-	}
+-
+-	/* A transmit ends at rest; the caller re-enters its reception */
+-	zc->rx_resume = LORA_RADIO_OP_NONE;
+-
+-	ret = ops->tx_start(dev, data_buf, data_len);
+-	if (ret < 0) {
+-		lora_radio_op_end(dev, ret);
+-		goto unlock;
+-	}
+-
+-	common->tx_async_signal = async;
+-	lora_radio_register_waiter(common, NULL);
+-
+-unlock:
+-	k_mutex_unlock(&common->lock);
+-	return ret;
+ }
+ 
+ /* -- Receive -- */
+--- a/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
++++ b/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
+@@ -47,6 +47,58 @@
+ 	return data->config.cad.mode == LORA_CAD_MODE_LBT;
+ }
+ 
++int sx126x_candidate_status(const struct device *dev, uint8_t *status);
++int sx126x_candidate_irq(const struct device *dev, uint32_t *irq);
++
++static int sx126x_candidate_snapshot(const struct device *dev, uint32_t *irq)
++{
++	uint8_t status;
++	int ret = sx126x_candidate_irq(dev, irq);
++
++	if (ret < 0) {
++		return ret;
++	}
++	ret = sx126x_candidate_status(dev, &status);
++	if (ret < 0) {
++		return ret;
++	}
++	const unsigned int command = (status >> 1) & 7U;
++
++	return ((status >> 4) & 7U) == 2U && (command == 2U || command == 6U) ? 0 : -EIO;
++}
++
++static int sx126x_candidate_fence(const struct device *dev)
++{
++	const struct sx126x_hal_config *cfg = dev->config;
++	int ret = gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_DISABLE);
++
++	if (ret == 0) {
++		ret = sx126x_zc_irq_clear(dev, 0x03ff);
++	}
++	if (ret == 0 && gpio_pin_get_dt(&cfg->dio1) != 0) {
++		ret = -EIO;
++	}
++	return ret;
++}
++
++static int sx126x_candidate_prepare(const struct device *dev)
++{
++	int ret = sx126x_cad_start(dev);
++
++	if (ret == 0) {
++		ret = sx126x_candidate_fence(dev);
++	}
++	return ret;
++}
++
++static int sx126x_candidate_trigger(const struct device *dev)
++{
++	const struct sx126x_hal_config *cfg = dev->config;
++	int ret = gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_EDGE_RISING);
++
++	return ret < 0 ? ret : sx126x_hal_write_cmd(dev, SX126X_CMD_SET_CAD, NULL, 0);
++}
++
+ static int sx126x_zc_cad_stop(const struct device *dev)
+ {
+ 	return sx126x_set_standby(dev, SX126X_STANDBY_RC);
+@@ -62,7 +114,10 @@
+ 	uint8_t rxbuf[3];
+ 
+ 	sys_put_be24(tmo, rxbuf);
+-	return sx126x_hal_write_cmd(dev, SX126X_CMD_SET_RX, rxbuf, 3);
++	const struct sx126x_hal_config *cfg = dev->config;
++	int ret = gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_EDGE_RISING);
++
++	return ret < 0 ? ret : sx126x_hal_write_cmd(dev, SX126X_CMD_SET_RX, rxbuf, 3);
+ }
+ 
+ static uint32_t sx126x_zc_cad_timeout_ms(const struct device *dev)
+@@ -97,7 +152,15 @@
+ 	.irq_peek = sx126x_zc_irq_peek,
+ 	.irq_clear = sx126x_zc_irq_clear,
+ 	.lbt = sx126x_zc_lbt,
+-	.cad_start = sx126x_cad_start,
++	.candidate_cad = {
++		.prepare = sx126x_candidate_prepare,
++		.trigger = sx126x_candidate_trigger,
++		.snapshot = sx126x_candidate_snapshot,
++		.stop = sx126x_zc_cad_stop,
++		.fence = sx126x_candidate_fence,
++		.done = SX126X_IRQ_CAD_DONE,
++		.detected = SX126X_IRQ_CAD_ACTIVITY_DETECTED,
++	},
+ 	.cad_stop = sx126x_zc_cad_stop,
+ 	.cad_rx_arm = sx126x_zc_cad_rx_arm,
+ 	.cad_base_peak = sx126x_cad_base_peak,
+--- a/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
++++ b/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_lora.c
+@@ -13,6 +13,7 @@
+ #include <zephyr/drivers/gpio.h>
+ #include <zephyr/drivers/spi.h>
+ #include <zephyr/drivers/lora.h>
++#include <zephyr/sys/byteorder.h>
+ #include <zephyr/kernel.h>
+ #include <zephyr/logging/log.h>
+ #include <string.h>
+@@ -1218,11 +1219,8 @@
+ 		return -EIO;
+ 	}
+ 
+-	lr11xx_system_clear_irq_status(ctx, LR11XX_SYSTEM_IRQ_ALL_MASK);
+ 	lora_radio_zc_rx_reset(dev);
+-	data->in_standby = false;
+-
+-	return lr11xx_status(lr11xx_radio_set_cad(ctx));
++	return 0;
+ }
+ 
+ /* ── Chip ops for the operation layer ───────────────────────────────── */
+@@ -1247,6 +1245,59 @@
+ 		&data->hal_ctx, mask | LR11XX_SYSTEM_IRQ_CMD_ERROR));
+ }
+ 
++static int lr11xx_candidate_fence(const struct device *dev)
++{
++	struct lr11xx_data *data = dev->data;
++	const struct gpio_dt_spec *dio = &data->hal_ctx.dio1;
++	int ret = gpio_pin_interrupt_configure_dt(dio, GPIO_INT_DISABLE);
++
++	if (ret == 0) {
++		ret = lr11xx_zc_irq_clear(dev, LR11XX_SYSTEM_IRQ_ALL_MASK);
++	}
++	if (ret == 0 && gpio_pin_get_dt(dio) != 0) {
++		ret = -EIO;
++	}
++	return ret;
++}
++
++static int lr11xx_candidate_snapshot(const struct device *dev, uint32_t *irq)
++{
++	struct lr11xx_data *data = dev->data;
++	uint8_t status[6];
++
++	/* Direct GetStatus is one transaction. It can consume reset evidence. */
++	if (lr11xx_hal_direct_read(&data->hal_ctx, status, sizeof(status)) !=
++	    LR11XX_HAL_STATUS_OK) {
++		return -EIO;
++	}
++	const unsigned int command = (status[0] >> 1) & 3U;
++	if ((status[1] & 0xfe) != 2U || (command != 2U && command != 3U)) {
++		return -EIO;
++	}
++	data->in_standby = true;
++	*irq = sys_get_be32(&status[2]);
++	return 0;
++}
++
++static int lr11xx_candidate_prepare(const struct device *dev)
++{
++	int ret = lr11xx_cad_start(dev);
++
++	return ret < 0 ? ret : lr11xx_candidate_fence(dev);
++}
++
++static int lr11xx_candidate_trigger(const struct device *dev)
++{
++	struct lr11xx_data *data = dev->data;
++	int ret = gpio_pin_interrupt_configure_dt(&data->hal_ctx.dio1, GPIO_INT_EDGE_RISING);
++
++	if (ret < 0) {
++		return ret;
++	}
++	data->in_standby = false;
++	return lr11xx_status(lr11xx_radio_set_cad(&data->hal_ctx));
++}
++
+ static bool lr11xx_zc_lbt(const struct device *dev)
+ {
+ 	struct lr11xx_data *data = dev->data;
+@@ -1261,7 +1312,9 @@
+ 	struct lr11xx_data *data = dev->data;
+ 
+ 	data->in_standby = false;
+-	return lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(
++	int ret = gpio_pin_interrupt_configure_dt(&data->hal_ctx.dio1, GPIO_INT_EDGE_RISING);
++
++	return ret < 0 ? ret : lr11xx_status(lr11xx_radio_set_rx_with_timeout_in_rtc_step(
+ 		&data->hal_ctx, lr11xx_cad_rx_timeout_steps(data)));
+ }
+ 
+@@ -1326,7 +1379,15 @@
+ 	.irq_peek = lr11xx_zc_irq_peek,
+ 	.irq_clear = lr11xx_zc_irq_clear,
+ 	.lbt = lr11xx_zc_lbt,
+-	.cad_start = lr11xx_cad_start,
++	.candidate_cad = {
++		.prepare = lr11xx_candidate_prepare,
++		.trigger = lr11xx_candidate_trigger,
++		.snapshot = lr11xx_candidate_snapshot,
++		.stop = lr11xx_zc_cad_stop,
++		.fence = lr11xx_candidate_fence,
++		.done = LR11XX_SYSTEM_IRQ_CAD_DONE,
++		.detected = LR11XX_SYSTEM_IRQ_CAD_DETECTED,
++	},
+ 	.cad_stop = lr11xx_zc_cad_stop,
+ 	.cad_rx_arm = lr11xx_zc_cad_rx_arm,
+ 	.cad_base_peak = lr11xx_cad_base_peak,
+--- a/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_hal_zephyr.c
++++ b/patches/zephyr-new/drivers/lora/lr11xx/lr11xx_hal_zephyr.c
+@@ -6,6 +6,7 @@
+ #include "lr11xx_hal_zephyr.h"
+ #include "lr11xx_hal.h"
+ 
++#include <zephyr/zephpacket/cad.h>
+ #include <zephyr/logging/log.h>
+ LOG_MODULE_REGISTER(lr11xx_hal, CONFIG_LORA_LOG_LEVEL);
+ 
+@@ -30,41 +31,33 @@
+ 	k_sem_give(&busy_sem);
+ }
+ 
+-/* Last SPI opcode and timestamp — reported on BUSY timeout for diagnosis */
+-static uint16_t last_opcode;
+-static int64_t last_cmd_time;
+-
+-/**
+- * @brief Block until BUSY low or timeout; uses GPIO interrupt + semaphore (not polling).
+- *
+- * Double-checked locking: sample BUSY before and after enabling the interrupt
+- * to avoid missing the falling edge between the two checks.
+- */
++/* One bounded wait. A falling edge is only a wakeup, not BUSY evidence. */
+ static lr11xx_hal_status_t wait_on_busy(struct lr11xx_hal_context *ctx)
+ {
+-	if (!gpio_pin_get_dt(&ctx->busy)) {
++	int ret = gpio_pin_get_dt(&ctx->busy);
++
++	if (ret == 0) {
+ 		return LR11XX_HAL_STATUS_OK;
+ 	}
+-
+-	k_sem_reset(&busy_sem);
+-	gpio_pin_interrupt_configure_dt(&ctx->busy, GPIO_INT_EDGE_TO_INACTIVE);
+-
+-	if (!gpio_pin_get_dt(&ctx->busy)) {
+-		gpio_pin_interrupt_configure_dt(&ctx->busy, GPIO_INT_DISABLE);
+-		return LR11XX_HAL_STATUS_OK;
+-	}
+-
+-	int ret = k_sem_take(&busy_sem, K_MSEC(LR11XX_BUSY_TIMEOUT_MS));
+-	gpio_pin_interrupt_configure_dt(&ctx->busy, GPIO_INT_DISABLE);
+-
+-	if (ret == -EAGAIN) {
+-		LOG_ERR("BUSY timeout! last_op=0x%04x sent_at=%lld (%lld ms ago) DIO1=%d",
+-			last_opcode, last_cmd_time,
+-			k_uptime_get() - last_cmd_time,
+-			gpio_pin_get_dt(&ctx->dio1));
+-		return LR11XX_HAL_STATUS_ERROR;
+-	}
+-
++	if (ret > 0) {
++		k_sem_reset(&busy_sem);
++		ret = gpio_pin_interrupt_configure_dt(&ctx->busy, GPIO_INT_EDGE_TO_INACTIVE);
++		if (ret == 0) {
++			ret = gpio_pin_get_dt(&ctx->busy);
++			if (ret > 0) {
++				ret = k_sem_take(&busy_sem, K_MSEC(LR11XX_BUSY_TIMEOUT_MS));
++			}
++			int disabled = gpio_pin_interrupt_configure_dt(&ctx->busy, GPIO_INT_DISABLE);
++
++			if (ret == 0) {
++				ret = disabled < 0 ? disabled : gpio_pin_get_dt(&ctx->busy);
++			}
++		}
++	}
++	if (ret != 0) {
++		zp_hw_io_error(ret < 0 ? ret : -EBUSY, true);
++		return LR11XX_HAL_STATUS_ERROR;
++	}
+ 	return LR11XX_HAL_STATUS_OK;
+ }
+ 
+@@ -178,13 +171,19 @@
+ 	int ret;
+ 
+ 	/* Track opcode for BUSY timeout diagnostics */
+-	if (command_length >= 2) {
+-		last_opcode = ((uint16_t)command[0] << 8) | command[1];
+-	}
+-	last_cmd_time = k_uptime_get();
++	const uint16_t opcode = command_length >= 2 ?
++		((uint16_t)command[0] << 8) | command[1] : 0;
++
++	/* Block SetTx, AutoTxRx, CW, infinite preamble and non-standby CAD exits. */
++	if (opcode == 0x020a || opcode == 0x020c || opcode == 0x0219 || opcode == 0x021a ||
++	    opcode == 0x0231 ||
++	    (opcode == 0x020d && (command_length != 9 || command[5] != 0)) ||
++	    (opcode == 0x0218 && !zp_hw_cad_command_allowed(NULL))) {
++		return LR11XX_HAL_STATUS_ERROR;
++	}
+ 
+ 	if (check_device_ready(ctx) != LR11XX_HAL_STATUS_OK) {
+-		LOG_ERR("hal_write: device not ready, op=0x%04x", last_opcode);
++		LOG_ERR("hal_write: device not ready, op=0x%04x", opcode);
+ 		return LR11XX_HAL_STATUS_ERROR;
+ 	}
+ 
+@@ -197,13 +196,26 @@
+ 		.count = (data_length > 0) ? 2 : 1,
+ 	};
+ 
+-	gpio_pin_set_dt(&ctx->nss, 1);
+-	ret = spi_write(ctx->spi_dev, &ctx->spi_cfg, &tx);
+-	gpio_pin_set_dt(&ctx->nss, 0);
+-
+-	if (ret < 0) {
++	if (opcode == 0x0218) {
++		zp_hw_mark_trigger(NULL);
++	}
++	ret = gpio_pin_set_dt(&ctx->nss, 1);
++	if (ret == 0) {
++		ret = spi_write(ctx->spi_dev, &ctx->spi_cfg, &tx);
++	}
++	int release = gpio_pin_set_dt(&ctx->nss, 0);
++	if (ret == 0) {
++		ret = release;
++	}
++
++	if (ret < 0) {
++		zp_hw_io_error(ret, false);
+ 		LOG_ERR("SPI write failed: %d", ret);
+ 		return LR11XX_HAL_STATUS_ERROR;
++	}
++
++	if (opcode == 0x0218) {
++		zp_hw_mark_command_done(NULL);
+ 	}
+ 
+ 	/* SetSleep opcode 0x011B — chip won't drive BUSY; track state and wait for entry */
+@@ -233,10 +245,8 @@
+ 	int ret;
+ 
+ 	/* Track opcode for BUSY timeout diagnostics */
+-	if (command_length >= 2) {
+-		last_opcode = ((uint16_t)command[0] << 8) | command[1];
+-	}
+-	last_cmd_time = k_uptime_get();
++	const uint16_t opcode = command_length >= 2 ?
++		((uint16_t)command[0] << 8) | command[1] : 0;
+ 
+ 	/* Crypto engine restore (opcode 0x050B) requires delay before issuing command */
+ 	if (command_length >= 2 && command[0] == 0x05 && command[1] == 0x0B) {
+@@ -244,7 +254,7 @@
+ 	}
+ 
+ 	if (check_device_ready(ctx) != LR11XX_HAL_STATUS_OK) {
+-		LOG_ERR("hal_read: device not ready, op=0x%04x", last_opcode);
++		LOG_ERR("hal_read: device not ready, op=0x%04x", opcode);
+ 		return LR11XX_HAL_STATUS_ERROR;
+ 	}
+ 
+@@ -322,7 +332,8 @@
+ 		gpio_pin_set_dt(&ctx->nss, 0);
+ 
+ 		if (ret < 0) {
+-			LOG_ERR("SPI read failed: %d", ret);
++			zp_hw_io_error(ret, false);
++		LOG_ERR("SPI read failed: %d", ret);
+ 			return LR11XX_HAL_STATUS_ERROR;
+ 		}
+ 
+@@ -335,8 +346,13 @@
+ 	 * that is exactly the previous behaviour, so no existing caller regresses on
+ 	 * a read whose status is legitimately something else. */
+ 	LOG_WRN("read op=0x%04x: stat1=0x%02x (cmd_status=%u, want CMD_DATA) after %d attempts",
+-		last_opcode, stat1, LR11XX_STAT1_CMD_STATUS(stat1), LR11XX_READ_ATTEMPTS);
+-
++		opcode, stat1, LR11XX_STAT1_CMD_STATUS(stat1), LR11XX_READ_ATTEMPTS);
++
++	/* RX wire evidence requires a valid response status. */
++	if (opcode == 0x0230 || opcode == 0x010a || opcode == 0x0203) {
++		zp_hw_io_error(-EIO, false);
++		return LR11XX_HAL_STATUS_ERROR;
++	}
+ 	return LR11XX_HAL_STATUS_OK;
+ }
+ 
+@@ -353,11 +369,17 @@
+ 	const struct spi_buf rx_buf = { .buf = data, .len = data_length };
+ 	const struct spi_buf_set rx = { .buffers = &rx_buf, .count = 1 };
+ 
+-	gpio_pin_set_dt(&ctx->nss, 1);
+-	ret = spi_read(ctx->spi_dev, &ctx->spi_cfg, &rx);
+-	gpio_pin_set_dt(&ctx->nss, 0);
+-
+-	if (ret < 0) {
++	ret = gpio_pin_set_dt(&ctx->nss, 1);
++	if (ret == 0) {
++		ret = spi_read(ctx->spi_dev, &ctx->spi_cfg, &rx);
++	}
++	int release = gpio_pin_set_dt(&ctx->nss, 0);
++	if (ret == 0) {
++		ret = release;
++	}
++
++	if (ret < 0) {
++		zp_hw_io_error(ret, false);
+ 		LOG_ERR("SPI direct read failed: %d", ret);
+ 		return LR11XX_HAL_STATUS_ERROR;
+ 	}

@@ -1,0 +1,371 @@
+--- a/drivers/lora/native/common/lora_radio.c
++++ b/drivers/lora/native/common/lora_radio.c
+@@ -10,6 +10,7 @@
+ #include <zephyr/kernel.h>
+ #include <zephyr/sys/util.h>
+ 
++#include <zephyr/zephpacket/cad.h>
+ #include "lora_radio.h"
+ 
+ #include <zephyr/logging/log.h>
+@@ -269,6 +270,10 @@
+ 	const struct lora_radio_config *config = dev->config;
+ 	struct lora_radio_data *data = dev->data;
+ 
++	if (zp_hw_cad_edge(dev)) {
++		return;
++	}
++
+ 	k_work_submit_to_queue(config->work_q != NULL ? config->work_q : &k_sys_work_q,
+ 			       &data->irq_work);
+ }
+@@ -364,7 +369,7 @@
+ 			  uint8_t *data_buf, uint32_t data_len,
+ 			  struct k_poll_signal *async)
+ {
+-	return lora_radio_tx_start(dev, data_buf, data_len, async, NULL);
++	return -EPERM;
+ }
+ 
+ int lora_radio_send(const struct device *dev,
+--- a/drivers/lora/native/sx126x/sx126x.c
++++ b/drivers/lora/native/sx126x/sx126x.c
+@@ -2262,13 +2262,10 @@
+ 		return ret;
+ 	}
+ 
+-	sx126x_clear_irq_status(dev, SX126X_IRQ_CAD_DONE |
+-				     SX126X_IRQ_CAD_ACTIVITY_DETECTED);
+-
+-	/* Enable antenna in RX mode for CAD */
++	/* Enable antenna in RX mode for CAD. The operation layer fences DIO,
++	 * opens the new capture and issues SetCad as a separate transfer. */
+ 	sx126x_set_rf_path(dev, true, false);
+-	ret = sx126x_hal_write_cmd(dev, SX126X_CMD_SET_CAD, NULL, 0);
+-	return ret;
++	return 0;
+ }
+ 
+ uint8_t sx126x_cad_base_peak(const struct device *dev)
+--- a/drivers/lora/native/sx126x/sx126x_hal_common.c
++++ b/drivers/lora/native/sx126x/sx126x_hal_common.c
+@@ -9,12 +9,13 @@
+ #include <zephyr/drivers/gpio.h>
+ #include <zephyr/sys/byteorder.h>
+ 
++#include <zephyr/zephpacket/cad.h>
+ #include "sx126x.h"
+ 
+ #include <zephyr/logging/log.h>
+ LOG_MODULE_REGISTER(sx126x_hal_common, CONFIG_LORA_LOG_LEVEL);
+ 
+-#define SX126X_BUSY_DEFAULT_TIMEOUT 1000
++#define SX126X_BUSY_DEFAULT_TIMEOUT 50
+ 
+ static int spi_transfer(const struct spi_dt_spec *spi,
+ 			const uint8_t *hdr, size_t hdr_len,
+@@ -36,37 +37,45 @@
+ 	struct spi_buf_set tx_set = { .buffers = tx_bufs, .count = count };
+ 	struct spi_buf_set rx_set = { .buffers = rx_bufs, .count = count };
+ 
+-	return spi_transceive_dt(spi, &tx_set, read ? &rx_set : NULL);
++	int ret = spi_transceive_dt(spi, &tx_set, read ? &rx_set : NULL);
++	if (ret < 0) {
++		zp_hw_io_error(ret, false);
++	}
++	return ret;
+ }
+ 
+ int sx126x_hal_wait_busy(const struct device *dev, uint32_t timeout_ms)
+ {
+-	/* Fast path: most SX126x commands finish BUSY in <650 us.
+-	 * Busy-wait first to avoid the ~1 ms k_msleep() scheduler
+-	 * penalty, which would otherwise dominate RX turnaround. */
+-	if (WAIT_FOR(!sx126x_hal_is_busy(dev), 1000, k_busy_wait(10))) {
+-		return 0;
+-	}
+-
+-	/* Slow path: long operations like calibration (several ms). */
+-	if (!WAIT_FOR(!sx126x_hal_is_busy(dev),
+-		      (timeout_ms * 1000) - 1000,
+-		      k_msleep(1))) {
+-		/* One-shot recovery: wake the chip and retry once. */
+-		LOG_WRN("Busy timeout after %u ms, wake+retry", timeout_ms);
+-		sx126x_hal_wakeup(dev);
+-		if (WAIT_FOR(!sx126x_hal_is_busy(dev), 2000, k_busy_wait(10))) {
+-			return 0;
++	const uint64_t start = k_uptime_get();
++	const uint64_t deadline = start + timeout_ms;
++	const struct sx126x_hal_config *config = dev->config;
++	int busy;
++
++	do {
++		busy = gpio_pin_get_dt(&config->busy);
++		if (busy <= 0) {
++			if (busy < 0) {
++				zp_hw_io_error(busy, true);
++			}
++			return busy;
+ 		}
+-		if (!WAIT_FOR(!sx126x_hal_is_busy(dev),
+-			      timeout_ms * 1000,
+-			      k_msleep(1))) {
+-			LOG_WRN("Busy timeout after wake retry (%u ms)", timeout_ms);
+-			return -ETIMEDOUT;
++		k_busy_wait(10);
++	} while ((uint64_t)k_uptime_get() < deadline &&
++		 (uint64_t)k_uptime_get() - start < 1);
++
++	while ((uint64_t)k_uptime_get() < deadline) {
++		busy = gpio_pin_get_dt(&config->busy);
++		if (busy <= 0) {
++			if (busy < 0) {
++				zp_hw_io_error(busy, true);
++			}
++			return busy;
+ 		}
+-	}
+-
+-	return 0;
++		k_msleep(1);
++	}
++
++	zp_hw_io_error(-ETIMEDOUT, true);
++	return -ETIMEDOUT;
+ }
+ 
+ void sx126x_hal_set_antenna_enable(const struct device *dev, bool enable)
+@@ -143,6 +152,44 @@
+ 	return sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
+ }
+ 
++int sx126x_candidate_irq(const struct device *dev, uint32_t *irq)
++{
++	const struct sx126x_hal_config *config = dev->config;
++	uint8_t send[] = { SX126X_CMD_GET_IRQ_STATUS, 0, 0, 0 };
++	uint8_t receive[sizeof(send)];
++	const struct spi_buf out = { .buf = send, .len = sizeof(send) };
++	const struct spi_buf in = { .buf = receive, .len = sizeof(receive) };
++	const struct spi_buf_set tx = { .buffers = &out, .count = 1 };
++	const struct spi_buf_set rx = { .buffers = &in, .count = 1 };
++	int ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
++
++	if (ret < 0) {
++		return ret;
++	}
++	ret = spi_transceive_dt(&config->spi, &tx, &rx);
++	if (ret < 0) {
++		zp_hw_io_error(ret, false);
++		return ret;
++	}
++	const unsigned int command = (receive[1] >> 1) & 7U;
++
++	if (command != 2U && command != 6U) {
++		return -EIO;
++	}
++	*irq = sys_get_be16(&receive[2]);
++	return 0;
++}
++
++/* GetStatus returns the status in the second byte under continuous NSS. */
++int sx126x_candidate_status(const struct device *dev, uint8_t *status)
++{
++	const struct sx126x_hal_config *config = dev->config;
++	const uint8_t hdr = SX126X_CMD_GET_STATUS;
++	int ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
++
++	return ret < 0 ? ret : spi_transfer(&config->spi, &hdr, 1, status, 1, true);
++}
++
+ int sx126x_hal_write_cmd(const struct device *dev, uint8_t opcode,
+ 			 const uint8_t *data, size_t len)
+ {
+@@ -150,17 +197,30 @@
+ 	uint8_t hdr[1] = { opcode };
+ 	int ret;
+ 
+-	ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
+-	if (ret < 0) {
+-		return ret;
+-	}
+-
++	if (opcode == SX126X_CMD_SET_TX || opcode == SX126X_CMD_SET_TX_CONTINUOUS_WAVE ||
++	    opcode == SX126X_CMD_SET_TX_INFINITE_PREAMBLE ||
++	    (opcode == SX126X_CMD_SET_CAD_PARAMS && (len != 7 || data[3] != 0)) ||
++	    (opcode == SX126X_CMD_SET_CAD && !zp_hw_cad_command_allowed(dev))) {
++		return -EPERM;
++	}
++
++	ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
++	if (ret < 0) {
++		return ret;
++	}
++
++	if (opcode == SX126X_CMD_SET_CAD) {
++		zp_hw_mark_trigger(dev);
++	}
+ 	ret = spi_transfer(&config->spi, hdr, sizeof(hdr), (uint8_t *)data, len, false);
+ 	if (ret < 0) {
+ 		LOG_ERR("SPI write failed: %d", ret);
+ 		return ret;
+ 	}
+ 
++	if (opcode == SX126X_CMD_SET_CAD) {
++		zp_hw_mark_command_done(dev);
++	}
+ 	if (opcode != SX126X_CMD_SET_SLEEP) {
+ 		ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
+ 	} else {
+--- a/drivers/spi/spi_context.h
++++ b/drivers/spi/spi_context.h
+@@ -135,33 +135,46 @@
+  * May block (and so must not be called from ISR) unless the lock is already
+  * held via SPI_LOCK_ON.
+  */
++static inline int spi_context_lock_timeout(struct spi_context *ctx,
++				    bool asynchronous,
++				    spi_callback_t callback,
++				    void *callback_data,
++				    const struct spi_config *spi_cfg, k_timeout_t timeout)
++{
++#ifdef CONFIG_MULTITHREADING
++	bool already_locked = (spi_cfg->operation & SPI_LOCK_ON) &&
++			      (k_sem_count_get(&ctx->lock) == 0) &&
++			      (ctx->owner == spi_cfg);
++
++	if (!already_locked) {
++		__ASSERT(!k_is_in_isr(),
++			 "%s would block from ISR; "
++			 "use the RTIO submit path for chained async",
++			 __func__);
++		if (k_sem_take(&ctx->lock, timeout) < 0) {
++			return -ETIMEDOUT;
++		}
++		ctx->owner = spi_cfg;
++	}
++#endif /* CONFIG_MULTITHREADING */
++
++#ifdef CONFIG_SPI_ASYNC
++	ctx->asynchronous = asynchronous;
++	ctx->callback = callback;
++	ctx->callback_data = callback_data;
++#endif /* CONFIG_SPI_ASYNC */
++	return 0;
++}
+ static inline void spi_context_lock(struct spi_context *ctx,
+ 				    bool asynchronous,
+ 				    spi_callback_t callback,
+ 				    void *callback_data,
+ 				    const struct spi_config *spi_cfg)
+ {
+-#ifdef CONFIG_MULTITHREADING
+-	bool already_locked = (spi_cfg->operation & SPI_LOCK_ON) &&
+-			      (k_sem_count_get(&ctx->lock) == 0) &&
+-			      (ctx->owner == spi_cfg);
+-
+-	if (!already_locked) {
+-		__ASSERT(!k_is_in_isr(),
+-			 "%s would block from ISR; "
+-			 "use the RTIO submit path for chained async",
+-			 __func__);
+-		k_sem_take(&ctx->lock, K_FOREVER);
+-		ctx->owner = spi_cfg;
+-	}
+-#endif /* CONFIG_MULTITHREADING */
+-
+-#ifdef CONFIG_SPI_ASYNC
+-	ctx->asynchronous = asynchronous;
+-	ctx->callback = callback;
+-	ctx->callback_data = callback_data;
+-#endif /* CONFIG_SPI_ASYNC */
+-}
++	(void)spi_context_lock_timeout(ctx, asynchronous, callback, callback_data,
++				       spi_cfg, K_FOREVER);
++}
++
+ 
+ /*
+  * This function must be called by a driver which has called spi_context_lock in order
+--- a/drivers/spi/spi_esp32_spim.c
++++ b/drivers/spi/spi_esp32_spim.c
+@@ -404,8 +404,14 @@
+ 	spi_hal_user_start(hal);
+ 	spi_context_update_tx(&data->ctx, data->dfs, transfer_len_frames);
+ 
++	const uint32_t started = k_cycle_get_32();
++	const uint32_t limit = k_us_to_cyc_ceil32(10000U);
+ 	while (!spi_hal_usr_is_done(hal)) {
+-		/* nop */
++		if ((uint32_t)(k_cycle_get_32() - started) >= limit) {
++			data->candidate_timeout = true;
++			err = -ETIMEDOUT;
++			break;
++		}
+ 	}
+ 
+ #if defined(SOC_GDMA_SUPPORTED)
+@@ -423,6 +429,10 @@
+ 		}
+ 	}
+ #endif
++
++	if (err < 0) {
++		goto free;
++	}
+ 
+ 	if (!cfg->dma_enabled) {
+ 		/* read data */
+@@ -1033,7 +1043,15 @@
+ 	}
+ #endif
+ 
+-	spi_context_lock(&data->ctx, asynchronous, cb, userdata, spi_cfg);
++	ret = spi_context_lock_timeout(&data->ctx, asynchronous, cb, userdata,
++				       spi_cfg, K_MSEC(250));
++	if (ret < 0) {
++		return ret;
++	}
++	if (data->candidate_timeout) {
++		spi_context_release(&data->ctx, -EIO);
++		return -EIO;
++	}
+ 
+ 	data->dfs = spi_esp32_get_frame_size(spi_cfg);
+ 
+--- a/drivers/spi/spi_esp32_spim.h
++++ b/drivers/spi/spi_esp32_spim.h
+@@ -45,6 +45,7 @@
+ };
+ 
+ struct spi_esp32_data {
++	bool candidate_timeout;
+ 	struct spi_context ctx;
+ 	spi_hal_context_t hal;
+ #ifdef SOC_GDMA_SUPPORTED
+--- a/drivers/spi/spi_nrfx_spim.c
++++ b/drivers/spi/spi_nrfx_spim.c
+@@ -114,7 +114,11 @@
+ 	struct driver_data *dev_data = dev->data;
+ 	int ret;
+ 
+-	spi_context_lock(&dev_data->ctx, asynchronous, cb, userdata, spi_cfg);
++	ret = spi_context_lock_timeout(&dev_data->ctx, asynchronous, cb, userdata,
++				       spi_cfg, K_MSEC(250));
++	if (ret < 0) {
++		return ret;
++	}
+ 
+ 	spi_context_buffers_setup(&dev_data->ctx, tx_bufs, rx_bufs, 1);
+ 	if (!spi_context_tx_buf_on(&dev_data->ctx) &&
+@@ -144,7 +148,10 @@
+ 	spi_nrfx_spim_common_wake_start(dev, spim_wake_handler);
+ 
+ #if CONFIG_MULTITHREADING
+-	k_sem_take(&dev_data->wake_sem, K_FOREVER);
++	if (k_sem_take(&dev_data->wake_sem, K_MSEC(250)) < 0) {
++		ret = -ETIMEDOUT;
++		goto put_release_exit;
++	}
+ #else
+ 	while (dev_data->wake_flag == false) {
+ 	}

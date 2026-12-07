@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "zephpacket/radio_diagnostic.h"
+
 enum {
     ZP_RADIO_PROTOCOLS = 2,
     ZP_RADIO_BANDS = 2,
@@ -180,6 +182,7 @@ typedef struct {
     uint8_t state;
     uint8_t bypasses;
     bool backing_off;
+    bool budget_reported;
 } zp_radio_slot;
 
 typedef struct {
@@ -191,6 +194,7 @@ typedef struct {
     zp_radio_driver driver;
     void *context;
     zp_radio_config config;
+    zp_diag_observer diagnose;
     zp_radio_profile profile;
     zp_radio_slot slots[ZP_RADIO_PROTOCOLS * ZP_RADIO_SLOTS_PER_PROTOCOL];
     zp_radio_ledger ledger[ZP_RADIO_BANDS];
@@ -219,6 +223,8 @@ typedef struct {
 bool zp_radio_init(zp_radio *radio, zp_radio_driver driver, void *context,
                    zp_radio_config config, zp_radio_profile profile, uint64_t now_us);
 bool zp_radio_faulted(const zp_radio *radio);
+/* Install or remove an observer from the same serialized executor as step. */
+void zp_radio_set_diagnostics(zp_radio *radio, zp_diag_observer observer);
 /* Uses the time last supplied to the executor. The accepted bytes are copied. */
 zp_radio_submit_status zp_radio_submit(zp_radio *radio, zp_radio_request request,
                                        const uint8_t *frame, size_t length, uint64_t *id);

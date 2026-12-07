@@ -202,3 +202,47 @@ Der folgende Ablauf ist für dedizierte Prüfgeräte mit gesonderter Freigabe vo
 6. **Weckung und Last prüfen.** Für Heltec 10.000 und nRF 32.768 Zephyr-Ticks/s unter normaler und hoher Last den letzten zulässigen IRQ, den ersten verspäteten IRQ und den Fall ohne IRQ reproduzieren. Dispatch, Cutoff, Capture, Executor-Poll und Terminalergebnis mitloggen. Fehlender IRQ muss genau einen Abschluss strikt nach dem Cutoff ergeben. Heap-Tiefstand, Stack-Hochwasser sowie die rollierenden Airtime-Fenster unter Transportlast mit vollen Kontaktlisten separat messen.
 
 Den ersten widersprüchlichen Befund mit Rohtrace und Revision dokumentieren. Eine betroffene Kombination bleibt bis zum Nachweis und zur gesonderten Freigabe physisch gesperrt.
+
+
+## Native SPI-/DIO-Kandidaten reproduzieren
+
+Die Referenzen sind ZInkCore `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4`, Zephyr `add26c03d61f469481fefca6256da82a3aff831a`, das [0A-West-Manifest](baseline/zinkcore-west-resolved.yml) und `phase2-passive-reviewed` auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. Der Lauf verwendet Linux x86_64, GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1, Python 3.13.5, West 1.5.0 und Zephyr SDK 1.0.1 mit Arm- und Xtensa-GCC 14.3.0. Für die Kandidaten einen frischen und von der passiven Referenz getrennten West-Baum verwenden.
+
+```bash
+cmake -S . -B /tmp/zp-hw-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zp-hw-release
+ctest --test-dir /tmp/zp-hw-release --output-on-failure
+
+cmake -S . -B /tmp/zp-hw-san -G Ninja -DCMAKE_BUILD_TYPE=Release   '-DCMAKE_C_FLAGS=-Werror -fno-pie' -DCMAKE_EXE_LINKER_FLAGS=-no-pie -DZEPHPACKET_SANITIZERS=ON
+cmake --build /tmp/zp-hw-san
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1   ctest --test-dir /tmp/zp-hw-san --output-on-failure
+
+cmake -S . -B /tmp/zp-hw-library -G Ninja -DCMAKE_BUILD_TYPE=Release   -DBUILD_TESTING=OFF -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zp-hw-library
+
+repo=$PWD
+candidate=$(integration/zephyr/prepare-candidates.sh "$zinkcore_checkout" "$baseline_0a_west")
+export SOURCE_DATE_EPOCH=1796601600 TZ=UTC
+for ring in 0 1; do
+  for board in m1 t1000 heltec-ble heltec-wifi; do
+    ZP_DIAG_RING="$ring" ZEPHYR_SDK_INSTALL_DIR="$sdk_for_board"       CMAKE_BUILD_PARALLEL_LEVEL=5 integration/zephyr/build-candidates.sh "$candidate" "$board"
+  done
+done
+```
+
+`sdk_for_board` vor dem Matrixlauf auf die gemeinsame SDK-Installation setzen oder je Board das passende Arm-/Xtensa-SDK einsetzen. Heltec verwendet Sysbuild mit MCUboot. Die Referenzverzeichnisse enthalten die passenden passiven Profile und deren getrennte Transportfragmente. In jedem Bericht die App-Regionen aus dem letzten Speicherbericht lesen. Bootloader und signierte App besitzen eigene Einträge im Hashmanifest.
+
+```bash
+cd "$candidate"
+export ZEPHYR_TOOLCHAIN_VARIANT=host
+for run in 'OFF OFF n' 'ON ON n' 'OFF ON y' 'ON OFF y'; do
+  read -r dual ring san <<<"$run"
+  out="zp-hw-sim-$dual-$ring-$san"
+  west build -p always -b native_sim/native/64 -d "$out" "$repo/integration/zephyr/tests" --     -DZP_DUAL_PASSIVE="$dual" -DZP_DIAG_RING="$ring" -DCONFIG_ASAN="$san" -DCONFIG_UBSAN="$san"
+  ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1     timeout 45 "$out/zephyr/zephyr.exe"
+done
+cd "$repo"
+integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"
+```
+
+Im unveränderten Archiv des ZInkCore-Pins zusätzlich `python3 zephcore/scripts/board_manifest.py check` und `python3 tests/run.py run` ausführen. Im 0A-Referenzverzeichnis beide [Basishashlisten](baseline/README.md#heltec-v3-transport-baselines) mit `sha256sum -c` prüfen. Der [Hardware-Abnahmeplan](phase2-zephyr/HARDWARE_REVIEW.md#geräteabnahme-für-rx-und-cad-only) beschreibt die ausschließlich später auszuführenden Geräteprüfungen.

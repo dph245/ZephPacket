@@ -2,6 +2,7 @@
 #include "offline_radio.h"
 #include "rx_dispatch.h"
 #include "tx_events.h"
+#include "hardware/diagnostic.h"
 
 #include <zephyr/sys/atomic.h>
 
@@ -113,13 +114,17 @@ bool zp_offline_claim(const void *radio)
         .stop_and_resolve = stop_and_resolve,
     };
     /* No qualified operating band, protocol or timing parameters. */
-    const zp_radio_config config = { .cad_timeout_us = 1, .cad_backoff_us = 1 };
+    const zp_radio_config config = {
+        .cad_timeout_us = 1, .cad_backoff_us = 1,
+    };
     const zp_radio_profile profile = { 0 };
     zp_tx_events_init(&candidate.events);
     if (!zp_radio_init(&candidate.manager, driver, &candidate.events,
                        config, profile, zp_zephyr_now_us())) {
         return false;
     }
+    zp_radio_set_diagnostics(&candidate.manager, zp_diag_record);
+    zp_diag_note(ZP_DIAG_LOCKED, ZP_DIAG_TX, 0, zp_zephyr_now_us(), ZP_RADIO_OFFLINE);
     candidate.owner = radio;
     return true;
 }
@@ -134,7 +139,11 @@ bool zp_offline_submit(const void *radio, const uint8_t *frame, size_t length)
         .priority = ZP_RADIO_DATA,
     };
     uint64_t id;
-    return zp_radio_submit(&candidate.manager, request, frame, length, &id) == ZP_RADIO_ACCEPTED;
+    const zp_radio_submit_status status = zp_radio_submit(&candidate.manager, request, frame,
+                                                         length, &id);
+    if (status != ZP_RADIO_ACCEPTED)
+        zp_diag_note(ZP_DIAG_SUBMIT_REFUSED, ZP_DIAG_TX, 0, zp_zephyr_now_us(), status);
+    return status == ZP_RADIO_ACCEPTED;
 }
 
 size_t zp_offline_mesh_rx(const uint8_t *frame, size_t length, bool phy_verified,

@@ -1,6 +1,10 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Die passive Zephyr-Integration ist unabhängig freigegeben.** `main` und der annotierte Meilenstein `phase2-passive-reviewed` zeigen auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. Der Integrationsbranch `codex/phase2-zephyr-integration` bleibt erhalten. Der Tag `phase2-host-reviewed` markiert weiterhin die Hostfreigabe auf `da3a5cb34761ee5ed8936d41e07a0ca74340dd7d`.
+Stand 7. Dezember 2026. **Der Offline-Adapter ist unabhängig nachgeprüft und freigegeben.** `main`, der annotierte Meilenstein `phase2-adapter-offline-reviewed` und der erhaltene Review-Branch `codex/phase2-active-adapters` verweisen auf `c3486de99c2917525dbd7e80424264326db13f98`.
+
+## Phase 2 – Native SPI-/DIO-Anbindung
+
+Der Kandidat auf `codex/phase2-hardware-binding` nutzt die nativen SX1262- und LR1110-Treiber für RX und CAD-only. Native Konfiguration, CAD und RX-Rearm verwenden dieselbe Operationssperre. BUSY-/SPI-Wartezeiten, DIO-Erfassung und Weckung bei fehlender IRQ-Flanke sind im Kandidaten explizit. Die vorhandenen MeshCore-Kalibrierparameter und die RX-Übergabe bleiben erhalten. Die physische TX-Sperre ist an der Admission und in den Chip-HALs geschlossen. Die Diagnose erfasst Auftrags-ID, Token, Operation, Zeit, Ursache und Airtime. Statische Zähler sind in allen Kandidaten enthalten. Der 16-Ereignis-Ring ist optional und zählt Verluste getrennt. Es gab keinen Gerätezugriff, kein Flashen und keine HF-Aussendung. [ADR](docs/adr/0009-phase2-hardware-binding.md) · [Abnahmeplan](docs/phase2-zephyr/HARDWARE_REVIEW.md)
 
 ## Phase 2 – Nachprüfung der Offline-Adapter
 
@@ -31,7 +35,19 @@ Historischer Reviewstand `d48edee`.
 
 Physische SPI-/DIO-/BUSY-Anbindung, T1-Qualifikation, Funkruhe, CAD-/Startgrenzen und die aktive Semantik von `cad.ceiling` bleiben offen. [Reproduktion](docs/TEST_STRATEGY.md#offline-abnahme-der-aktiven-adapter) · [Hardwareabnahme](docs/TEST_STRATEGY.md#hardwareabnahme-der-aktiven-adapter)
 
+| Prüfung | Ergebnis |
+| --- | --- |
+| ZephPacket-Host | Release 7/7 CTest mit `-Werror`, separat 7/7 mit ASan/UBSan und `-Werror`. Bibliotheksbuild ohne Tests bestanden. Keine CTest-Überspringungen. LeakSanitizer deaktiviert. |
+| Zephyr-Simulator | 18/18 je Lauf. MeshCore-only und Dual, jeweils einmal regulär und einmal mit ASan/UBSan. Beide Profile wurden mit und ohne Ring geprüft. Keine Überspringungen. Die synthetische Matrix deckt Treiberfehler, vorzeitige, doppelte und späte IRQs, Timeout ohne IRQ und Ringüberlauf ab. |
+| MeshCore-Regression | 268/268 originale ZInkCore-Hostfälle und 47/47 Manifeste. 12/12 gespeicherte 0A-Image-Hashes. Erweiterter RX-Replay mit 270/270 Fällen und bytegleicher, einmaliger Übergabe über den gepinnten Dispatcher. |
+| Companion-Builds | Alle acht Profile je mit und ohne Ring gebaut. Kontaktlimits und aufgelöste App-Kconfig-Werte geprüft. Linker-, Bildgrößen und SHA-256 abgelegt. [Ressourcen](docs/RESOURCE_BUDGET.md#spi-dio-kandidat-gegen-die-passive-referenz) |
+| Gerätegrenze | Standby ist auf der Softwareseite über Chipmodus und DIO-Low belegt. Physische Funkruhe, Zeitgrenzen unter Last und die RX-/CAD-Geräteabnahme bleiben offen. Die generische asynchrone CAD-API ist in diesem Kandidaten deaktiviert. Die Companion-Kalibrierprobe nutzt den synchronen Pfad. |
+
+[Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#native-spi-dio-kandidaten-reproduzieren)
+
 ## Phase 2 – Nachprüfung der passiven MeshCore-RX-Integration
+
+Historischer Prüfstand vor Freigabe und Zusammenführung des Offline-Adapters.
 
 Die unabhängige Review zu `f71cfa0950cd61883e2b7c0e63fb6513820384af` stellte die passive Etappe wegen eines P2 zurück. Der generische MeshCore-CONTROL-Frame `2e 00 a0 01` wurde vor dem Dispatcher verworfen. Die unabhängige Nachprüfung hat die Korrektur auf `ab8f42d` freigegeben. Die physische LoRa-TX-Sperre bleibt geschlossen. [Ursache und Wiregrenze](docs/adr/0007-phase2-meshcore-rx.md)
 
