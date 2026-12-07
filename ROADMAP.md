@@ -37,7 +37,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 2 – Gemeinsamer Radio Manager
 
-**Status:** Hostkern und passive Zephyr-Integration sind unabhängig freigegeben (`phase2-host-reviewed`, `phase2-passive-reviewed`). Der nächste Offline-Adapterstand für SX1262 und LR1110 liegt auf `codex/phase2-active-adapters` zur unabhängigen Review. Physischer TX bleibt gesperrt. Die Gerätebindung, gemessene Start- und Stoppgrenzen, die aktive MeshCore-CAD-Kompatibilität sowie HF- und Anwenderabnahme sind offen. Phase 3 bleibt an die Abnahme des Radio Managers gebunden. [Projektstand](PROJECT_STATUS.md#phase-2--sx1262-und-lr1110-im-zephyr-simulator)
+**Status:** Hostkern und passive Zephyr-Integration sind unabhängig freigegeben (`phase2-host-reviewed`, `phase2-passive-reviewed`). Die Korrektur der beiden P2-Befunde zur Offline-Adapterbasis `d48edee` liegt auf `codex/phase2-active-adapters` zur unabhängigen Nachprüfung. Die SPI-/DIO-Gerätebindung setzt deren Freigabe voraus. Physischer TX bleibt gesperrt. Die Gerätebindung, gemessene Start- und Stoppgrenzen, die aktive MeshCore-CAD-Kompatibilität sowie HF- und Anwenderabnahme sind offen. Phase 3 bleibt an die Abnahme des Radio Managers gebunden. [Projektstand](PROJECT_STATUS.md#phase-2--nachprüfung-der-offline-adapter)
 
 - **Umfang und Voraussetzung:** Bestehender MeshCore-Datenpfad mit TX-Baseline und geprüfter RX-/CAD-Abstraktion. Phasenübergreifend vorbereitbar ist das Fake-Radio.
 - **Arbeitspakete:** Radio-Zustandsmaschine, RX- und TX-Besitz, Scheduler, gemeinsames Airtime-Gate, persistente beziehungsweise konservativ geschlossene Budgetwiederaufnahme, Fehler- und Diagnoseverträge. SX1262- und LR1110-Smoke-Builds. Interne Monitoring-Ereignisse früh festlegen.

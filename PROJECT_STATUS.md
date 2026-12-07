@@ -2,7 +2,23 @@
 
 Stand 7. Dezember 2026. **Die passive Zephyr-Integration ist unabhängig freigegeben.** `main` und der annotierte Meilenstein `phase2-passive-reviewed` zeigen auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. Der Integrationsbranch `codex/phase2-zephyr-integration` bleibt erhalten. Der Tag `phase2-host-reviewed` markiert weiterhin die Hostfreigabe auf `da3a5cb34761ee5ed8936d41e07a0ca74340dd7d`.
 
+## Phase 2 – Nachprüfung der Offline-Adapter
+
+Die Korrektur der beiden P2-Befunde aus der unabhängigen Review von `d48edee617ccb977e901df9328d77819313ef7d6` steht auf `codex/phase2-active-adapters` zur Nachprüfung. Ein Fehler während der TX-SPI-Vorbereitung endet mit belegtem Nicht-Senden und null Airtime, auch jenseits der Auftrags- und IRQ-Frist. Der Manager führt den Stopp aus und sperrt bei fehlender Ruhebestätigung die weitere Admission. Der CAD-Adapter prüft die Mindestdauer ab dem spätestens bei erfolgreicher Kommandorückkehr erfolgten Modellstart. Die Executor-Obergrenze beginnt weiterhin mit Dispatch. [ADR 0008](docs/adr/0008-phase2-adapter-offline.md)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Review-Reproduktionen | Gegen `d48edee` schlagen beide neuen Reproduktionen an. Die Korrektur deckt für beide Chipmodelle 7,2 ms ClearIrqStatus gegen 7 ms Auftragsfrist sowie CAD_DONE unmittelbar nach 300 µs SPI-Vorbereitung ab. |
+| ZephPacket-Host | Release 7/7 und ASan/UBSan 7/7 CTest. Separater Bibliotheksbuild bestanden. |
+| ZInkCore | 47/47 Manifeste, 268/268 originale Hostfälle, 270/270 mit RX-Replay sowie 12/12 gespeicherte 0A-Image-Hashes. |
+| Zephyr-Simulator | 14/14 je Profil auf `native_sim/native/64`, auch im getrennten Simulatorlauf mit ASan/UBSan. Passive Referenz separat 6/6 je Profil. |
+| Companion-Targets | Acht Pristine-Builds, 16/16 Prüfsummen des Review-Manifests und 12/12 passive App-Hashes. Alle vier Heltec-App-/MCUboot-Paare und die zugehörigen Konfigurationen sind im frischen Paarvergleich bytegleich. Keine Simulatoradapter-Symbole in den acht Apps. [Artefaktvergleich](docs/RESOURCE_BUDGET.md#adapter-reviewstand-gegen-die-passive-freigabe) |
+
+Physischer LoRa-TX bleibt gesperrt. Die isolierte SPI-/DIO-Gerätebindung setzt die unabhängige Freigabe voraus. AGENTS.md hält die Trennung von Auftragsabschluss und Hardwarewiederherstellung sowie den operationsbezogenen Zeitbezug fest. [Prüfbefehle und Plattform](docs/TEST_STRATEGY.md#offline-abnahme-der-aktiven-adapter)
+
 ## Phase 2 – SX1262 und LR1110 im Zephyr-Simulator
+
+Historischer Reviewstand `d48edee`.
 
 `codex/phase2-active-adapters` enthält den Startcommit `d2038b5` und die freigegebene passive Basis als Merge. Der gemeinsame Offline-Adapter testet SX1262- und LR1110-SPI-Antworten, IRQ-Zuordnung, exklusiven Besitz im Modell und Synchronisation des Stopps. Modellereignisse liefern physisches Ende, Funkruhe und verhinderten TX-Handoff. Die Firmware-Kandidaten halten den physischen TX-Einstieg geschlossen. [ADR 0008](docs/adr/0008-phase2-adapter-offline.md)
 

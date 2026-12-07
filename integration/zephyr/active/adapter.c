@@ -63,9 +63,16 @@ static bool arm(struct zp_sim_adapter *adapter, uint64_t token, uint64_t cutoff,
     adapter->cutoff = cutoff;
     adapter->operation = operation;
     adapter->edge_valid = false;
-    adapter->capture_open = true;
+    adapter->capture_open = false;
     k_spin_unlock(&adapter->capture_lock, key);
     return true;
+}
+
+static void open_capture(struct zp_sim_adapter *adapter)
+{
+    k_spinlock_key_t key = k_spin_lock(&adapter->capture_lock);
+    adapter->capture_open = true;
+    k_spin_unlock(&adapter->capture_lock, key);
 }
 
 bool zp_sim_dio(struct zp_sim_adapter *adapter, uint64_t token,
@@ -153,14 +160,27 @@ static uint32_t reserve(void *context, size_t length)
 static bool begin_cad(void *context, uint64_t token)
 {
     struct zp_sim_adapter *adapter = context;
-    const uint64_t now = zp_zephyr_now_us();
-    if (rx_busy(context) || !zp_chip_program_cad(adapter->chip, adapter->cad) ||
-        !prepare_operation(adapter, ZP_CHIP_CAD)) {
+    const uint64_t dispatch = zp_zephyr_now_us();
+    if (rx_busy(context) || UINT64_MAX - dispatch < adapter->bounds.cad_timeout_us) {
         return false;
     }
-    adapter->dispatch = now;
-    return arm(adapter, token, now + adapter->bounds.cad_timeout_us, ZP_CHIP_CAD) &&
-           zp_chip_cad(adapter->chip);
+    if (!zp_chip_program_cad(adapter->chip, adapter->cad) ||
+        !prepare_operation(adapter, ZP_CHIP_CAD) ||
+        !arm(adapter, token, dispatch + adapter->bounds.cad_timeout_us, ZP_CHIP_CAD)) {
+        adapter->ready = false;
+        return false; /* The manager invokes quiesce on every failed CAD start. */
+    }
+    adapter->dispatch = dispatch;
+    adapter->cad_started_by_us = UINT64_MAX;
+    open_capture(adapter);
+    if (!zp_chip_cad(adapter->chip)) {
+        adapter->ready = false;
+        return false;
+    }
+    /* The synchronous model starts CAD by successful command return. Use
+     * that upper bound even if the operation started earlier during SPI. */
+    adapter->cad_started_by_us = zp_zephyr_now_us();
+    return true;
 }
 
 bool zp_sim_take_cad(struct zp_sim_adapter *adapter, zp_radio_event *event)
@@ -172,10 +192,11 @@ bool zp_sim_take_cad(struct zp_sim_adapter *adapter, zp_radio_event *event)
     }
     struct zp_chip_status status;
     *event = (zp_radio_event){.token = adapter->token, .kind = ZP_RADIO_CAD_ERROR};
-    const uint64_t executor_deadline = adapter->dispatch + adapter->bounds.cad_max_us;
-    if (edge.captured_us >= adapter->dispatch + adapter->bounds.cad_min_us &&
+    if (edge.captured_us >= adapter->cad_started_by_us &&
+        edge.captured_us - adapter->cad_started_by_us >= adapter->bounds.cad_min_us &&
         edge.captured_us <= adapter->cutoff && read_chip(adapter, &status) &&
-        confirmed_quiet(adapter, status) && zp_zephyr_now_us() <= executor_deadline) {
+        confirmed_quiet(adapter, status) &&
+        zp_zephyr_now_us() - adapter->dispatch <= adapter->bounds.cad_max_us) {
         if (status.irq == ZP_CHIP_IRQ_CAD_CLEAR_FLAG) {
             event->kind = ZP_RADIO_CAD_CLEAR;
         } else if (status.irq == ZP_CHIP_IRQ_CAD_BUSY_FLAG) {
@@ -205,13 +226,19 @@ static zp_radio_start begin_tx(void *context, uint64_t token, const uint8_t *fra
     }
     const uint64_t wait = (uint64_t)adapter->bounds.start_us + airtime +
                           adapter->bounds.irq_slack_us;
-    const bool prepared = prepare_operation(adapter, ZP_CHIP_TX);
+    const uint64_t pre_handoff_us = zp_zephyr_now_us();
     if (UINT64_MAX - dispatch <= wait || !arm(adapter, token, dispatch + wait, ZP_CHIP_TX)) {
         return ZP_RADIO_START_NO_RF;
     }
     adapter->dispatch = dispatch;
     adapter->latest_start = dispatch + adapter->bounds.start_us;
     adapter->airtime = airtime;
+    const bool prepared = prepare_operation(adapter, ZP_CHIP_TX);
+    if (prepared) {
+        open_capture(adapter);
+    } else {
+        adapter->ready = false;
+    }
     const uint64_t now = zp_zephyr_now_us();
     /* The model consumes one immediate, synchronous handoff. No delayed
      * trigger exists. A real SPI/PA path will need a measured remaining bound. */
@@ -220,9 +247,13 @@ static zp_radio_start begin_tx(void *context, uint64_t token, const uint8_t *fra
     const enum zp_sim_trigger trigger = missed || !prepared ? ZP_SIM_BLOCKED :
         adapter->chip->tx(adapter->chip->context, token, frame, length, airtime);
     if (trigger == ZP_SIM_BLOCKED) {
+        /* Before preparation this token had no RF. If we skip handoff,
+         * that observation remains valid: no command in preparation can
+         * trigger TX and this executor will not attempt handoff later.
+         * Recovery still runs even if preparation outlasted the IRQ cutoff. */
         const zp_radio_event evidence = {
-            .kind = missed ? ZP_RADIO_TX_DEADLINE : ZP_RADIO_TX_NO_RF,
-            .token = token, .captured_us = now,
+            .kind = prepared && missed ? ZP_RADIO_TX_DEADLINE : ZP_RADIO_TX_NO_RF,
+            .token = token, .captured_us = missed || !prepared ? pre_handoff_us : now,
         };
         zp_tx_publish(&adapter->events, &evidence);
     }

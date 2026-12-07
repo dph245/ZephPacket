@@ -52,6 +52,7 @@ struct zp_sim_adapter {
     uint64_t token;
     uint64_t cutoff;
     uint64_t dispatch;
+    uint64_t cad_started_by_us;
     uint64_t latest_start;
     uint32_t airtime;
     struct zp_sim_edge edge;

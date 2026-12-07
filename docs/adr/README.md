@@ -9,6 +9,6 @@
 | [0005](0005-routingstrategie.md) | Leitentscheidung, Detailentwurf offen | Klassisches Digi vor intelligenter Pfadauswahl |
 | [0006](0006-phase2-offline-kandidaten.md) | TX-Sperre und Ereignispfad gültig | Passiver Zephyr-Pfad und gesperrter physischer TX |
 | [0007](0007-phase2-meshcore-rx.md) | Unabhängig freigegeben | MeshCore-RX-Erkennung und unveränderte Dispatcher-Übergabe |
-| [0008](0008-phase2-adapter-offline.md) | Zur unabhängigen Review | Gemeinsamer SX1262-/LR1110-Adapter im Zephyr-Simulator |
+| [0008](0008-phase2-adapter-offline.md) | P2-Korrektur zur unabhängigen Nachprüfung | Gemeinsamer SX1262-/LR1110-Adapter im Zephyr-Simulator |
 
 Jeder ADR hält Kontext, Entscheidung, Folgen und offene Detailfragen fest. Bei Änderung einen Nachfolger verlinken und den früheren Beschluss als abgelöst kennzeichnen.

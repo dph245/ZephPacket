@@ -9,6 +9,8 @@ struct model {
     struct zp_sim_chip chip;
     zp_radio radio;
     uint64_t dispatch;
+    uint64_t cad_started;
+    uint32_t cad_command_delay_us;
     uint64_t end;
     uint64_t token;
     uint32_t irq;
@@ -22,6 +24,10 @@ struct model {
     bool fail_read;
     bool fail_mode;
     bool fail_clear;
+    bool fail_clear_once;
+    bool fail_route;
+    bool fail_program;
+    bool fail_cad_command;
     uint32_t clear_delay_us;
     bool fail_config;
     bool edge_in_stop;
@@ -60,10 +66,11 @@ static bool clear(void)
 {
     zassert_false(m.adapter.capture_open, "destructive clear with live DIO capture");
     if (m.clear_delay_us) {
-        k_sleep(K_USEC(m.clear_delay_us));
+        k_sleep(K_TIMEOUT_ABS_US(zp_zephyr_now_us() + m.clear_delay_us));
         m.clear_delay_us = 0;
     }
-    if (m.fail_clear) {
+    if (m.fail_clear || m.fail_clear_once) {
+        m.fail_clear_once = false;
         return false;
     }
     m.irq = 0;
@@ -76,8 +83,12 @@ static bool start_cad(void)
     zassert_equal(m.dio_mask, m.chip.type == ZP_SX1262 ? 0x0380 : 0x0700);
     zassert_true(m.cad_only);
     m.cad_only = false;
+    if (m.cad_command_delay_us) {
+        k_sleep(K_TIMEOUT_ABS_US(zp_zephyr_now_us() + m.cad_command_delay_us));
+    }
+    m.cad_started = zp_zephyr_now_us();
     m.standby = false;
-    return true;
+    return !m.fail_cad_command;
 }
 
 static bool sx_spi(const uint8_t *tx, uint8_t *rx, size_t count)
@@ -106,7 +117,7 @@ static bool sx_spi(const uint8_t *tx, uint8_t *rx, size_t count)
         zassert_mem_equal(tx + 1, tx + 3, 2);
         zassert_mem_equal(tx + 5, (const uint8_t[4]){0}, 4);
         m.dio_mask = (uint16_t)((tx[1] << 8) | tx[2]);
-        return true;
+        return !m.fail_route;
     case 0x02:
         zassert_equal(count, 3);
         zassert_equal(tx[1], 3);
@@ -117,7 +128,7 @@ static bool sx_spi(const uint8_t *tx, uint8_t *rx, size_t count)
         zassert_equal(count, sizeof(command));
         zassert_mem_equal(tx, command, sizeof(command));
         m.cad_only = true;
-        return true;
+        return !m.fail_program;
     }
     case 0xc5:
         zassert_equal(count, 1);
@@ -151,7 +162,7 @@ static bool lr_spi(const uint8_t *tx, uint8_t *rx, size_t count)
         zassert_mem_equal(tx + 2, (const uint8_t[2]){0}, 2);
         zassert_mem_equal(tx + 6, (const uint8_t[4]){0}, 4);
         m.dio_mask = (uint16_t)((tx[4] << 8) | tx[5]);
-        return true;
+        return !m.fail_route;
     }
     if (tx[0] == 0x01 && tx[1] == 0x14) {
         const uint8_t command[] = {0x01, 0x14, 255, 255, 255, 255};
@@ -164,7 +175,7 @@ static bool lr_spi(const uint8_t *tx, uint8_t *rx, size_t count)
         zassert_equal(count, sizeof(command));
         zassert_mem_equal(tx, command, sizeof(command));
         m.cad_only = true;
-        return true;
+        return !m.fail_program;
     }
     zassert_equal(count, 2);
     zassert_equal(tx[0], 0x02);
@@ -254,22 +265,38 @@ static void submit(uint64_t deadline)
     zp_radio_step(&m.radio, zp_zephyr_now_us(), NULL);
 }
 
-static void cad_edge(uint32_t irq, zp_radio_event_kind expected)
+static void capture_cad_edge(uint32_t irq)
 {
-    k_sleep(K_TIMEOUT_ABS_US(m.adapter.dispatch + 100));
     m.irq = irq;
     zassert_true(m.irq & m.dio_mask);
     m.standby = true;
     zassert_true(zp_sim_dio(&m.adapter, m.adapter.token, ZP_CHIP_CAD, 0));
+}
+
+static zp_radio_event take_cad(zp_radio_event_kind expected)
+{
     zp_radio_event event;
     zassert_true(zp_sim_take_cad(&m.adapter, &event));
     zassert_equal(event.kind, expected);
+    return event;
+}
+
+static void cad_edge(uint32_t irq, zp_radio_event_kind expected)
+{
+    k_sleep(K_TIMEOUT_ABS_US(m.cad_started + 100));
+    capture_cad_edge(irq);
+    const zp_radio_event event = take_cad(expected);
     zp_radio_step(&m.radio, zp_zephyr_now_us(), &event);
+}
+
+static uint32_t cad_done(void)
+{
+    return m.chip.type == ZP_SX1262 ? 0x0080 : 0x0100;
 }
 
 static void clear_cad(void)
 {
-    cad_edge(m.chip.type == ZP_SX1262 ? 0x0080 : 0x0100, ZP_RADIO_CAD_CLEAR);
+    cad_edge(cad_done(), ZP_RADIO_CAD_CLEAR);
 }
 
 static void result(zp_radio_outcome outcome, zp_radio_reason reason, uint32_t charge, uint64_t end)
@@ -281,6 +308,15 @@ static void result(zp_radio_outcome outcome, zp_radio_reason reason, uint32_t ch
     zassert_equal(report.charged_us, charge);
     zassert_equal(report.end_us, end);
     zassert_false(zp_radio_take_result(&m.radio, &report));
+}
+
+static void finish_tx(void)
+{
+    zassert_equal(m.tx_calls, 1);
+    k_sleep(K_TIMEOUT_ABS_US(m.end));
+    terminal_edge(true);
+    zp_radio_step(&m.radio, zp_zephyr_now_us(), NULL);
+    result(ZP_RADIO_SENT, ZP_RADIO_COMPLETED, air_us, m.end);
 }
 
 static void timer_edge(struct k_timer *timer)
@@ -439,6 +475,140 @@ ZTEST(chip_adapter, test_cad_busy_timeout_and_exclusive_start)
         zp_radio_step(&m.radio, zp_zephyr_now_us(), NULL);
         result(ZP_RADIO_NOT_SENT, ZP_RADIO_CAD_TIMEOUT, 0, 0);
         zassert_equal(m.tx_calls, 0);
+    }
+}
+
+ZTEST(chip_adapter, test_tx_preparation_failure_across_deadline)
+{
+    const uint32_t delays[] = {7200, 7000, 6900, 200};
+    for (enum zp_chip chip = ZP_SX1262; chip <= ZP_LR1110; chip++) {
+        for (size_t i = 0; i < ARRAY_SIZE(delays); ++i) {
+            for (int quiet = 0; quiet <= 1; ++quiet) {
+                setup(chip);
+                const uint64_t tx_dispatch = zp_zephyr_now_us() + 100;
+                submit(tx_dispatch + 7000);
+                const unsigned stops = m.standby_calls;
+                m.clear_delay_us = delays[i];
+                m.fail_clear_once = true;
+                /* CAD must finish on a quiet chip. Remove its quiet witness
+                 * only during TX preparation, after the CAD result. */
+                k_sleep(K_TIMEOUT_ABS_US(tx_dispatch));
+                capture_cad_edge(cad_done());
+                const zp_radio_event event = take_cad(ZP_RADIO_CAD_CLEAR);
+                m.quiet = quiet;
+                zp_radio_step(&m.radio, zp_zephyr_now_us(), &event);
+                result(ZP_RADIO_NOT_SENT, ZP_RADIO_TX_FAILED, 0, 0);
+                zassert_equal(zp_zephyr_now_us(), tx_dispatch + delays[i]);
+                zassert_equal(m.tx_calls, 0);
+                zassert_equal(m.standby_calls, stops + 1);
+                zassert_equal(zp_radio_faulted(&m.radio), !quiet);
+                zassert_equal(m.adapter.ready, quiet);
+                zassert_false(m.adapter.capture_open);
+                zassert_equal(m.adapter.token, 0);
+                if (quiet) {
+                    submit(0);
+                    clear_cad();
+                    finish_tx();
+                    continue;
+                }
+
+                const uint8_t frame = 0x42;
+                uint64_t id;
+                zassert_equal(zp_radio_submit(&m.radio, (zp_radio_request){0}, &frame, 1, &id),
+                              ZP_RADIO_OFFLINE);
+                zassert_false(zp_radio_reset(&m.radio, zp_zephyr_now_us()));
+                zassert_equal(m.tx_calls, 0);
+                m.quiet = true;
+                zassert_true(zp_radio_reset(&m.radio, zp_zephyr_now_us()));
+                submit(0);
+                zassert_equal(m.adapter.token, 0);
+                k_sleep(K_MSEC(9));
+                zp_radio_step(&m.radio, zp_zephyr_now_us(), NULL);
+                clear_cad();
+                finish_tx();
+            }
+        }
+    }
+}
+
+ZTEST(chip_adapter, test_other_preparation_failures)
+{
+    for (enum zp_chip chip = ZP_SX1262; chip <= ZP_LR1110; chip++) {
+        for (unsigned phase = 0; phase < 5; ++phase) {
+            setup(chip);
+            const unsigned stops = m.standby_calls;
+            m.fail_program = phase == 0;
+            m.fail_clear_once = phase == 1;
+            m.fail_route = phase == 2;
+            m.fail_cad_command = phase == 3;
+            submit(0);
+            if (phase == 4) {
+                m.fail_route = true;
+                clear_cad();
+            }
+            result(ZP_RADIO_NOT_SENT, phase == 4 ? ZP_RADIO_TX_FAILED : ZP_RADIO_CAD_FAILED, 0, 0);
+            zassert_equal(m.standby_calls, stops + 1);
+            zassert_equal(m.tx_calls, 0);
+            zassert_true(m.adapter.ready);
+            zassert_false(m.adapter.capture_open);
+        }
+    }
+}
+
+ZTEST(chip_adapter, test_cad_start_relative_timing)
+{
+    const struct {
+        uint32_t preparation_us;
+        uint32_t command_us;
+        uint32_t irq_after_start_us;
+        uint32_t minimum_us;
+        uint32_t tx_margin_us;
+        zp_radio_event_kind expected;
+        uint32_t executor_delay_us;
+    } cases[] = {
+        {300, 0, 0, 100, 1600, ZP_RADIO_CAD_ERROR, 0}, /* Review reproduction. */
+        {0, 0, 0, 100, 1600, ZP_RADIO_CAD_ERROR, 0},
+        {0, 0, 100, 100, 1600, ZP_RADIO_CAD_CLEAR, 0},
+        {100, 0, 100, 100, 1600, ZP_RADIO_CAD_CLEAR, 0},
+        {300, 100, 0, 100, 1600, ZP_RADIO_CAD_ERROR, 0},
+        {300, 0, 200, 100, 1600, ZP_RADIO_CAD_CLEAR, 0}, /* At executor upper bound. */
+        {300, 0, 300, 100, 1600, ZP_RADIO_CAD_ERROR, 0},
+        {100, 0, 100, 200, 1600, ZP_RADIO_CAD_ERROR, 0},
+        {100, 0, 200, 200, 1600, ZP_RADIO_CAD_CLEAR, 0},
+        {100, 0, 300, 200, 1600, ZP_RADIO_CAD_CLEAR, 0},
+        {300, 0, 200, 100, 1600, ZP_RADIO_CAD_ERROR, 100}, /* Executor too late. */
+        {400, 0, 100, 100, 1500, ZP_RADIO_CAD_CLEAR, 0}, /* Exclusive deadline. */
+        {400, 0, 100, 100, 1501, ZP_RADIO_CAD_CLEAR, 0},
+    };
+    for (enum zp_chip chip = ZP_SX1262; chip <= ZP_LR1110; chip++) {
+        for (size_t i = 0; i < ARRAY_SIZE(cases); ++i) {
+            setup(chip);
+            const uint64_t dispatch = zp_zephyr_now_us();
+            m.adapter.bounds.cad_min_us = cases[i].minimum_us;
+            m.radio.driver.min_cad_us = cases[i].minimum_us;
+            m.clear_delay_us = cases[i].preparation_us;
+            m.cad_command_delay_us = cases[i].command_us;
+            submit(dispatch + cases[i].tx_margin_us);
+            zassert_equal(m.cad_started, dispatch + cases[i].preparation_us + cases[i].command_us);
+            if (cases[i].irq_after_start_us) {
+                k_sleep(K_TIMEOUT_ABS_US(m.cad_started + cases[i].irq_after_start_us));
+            }
+            capture_cad_edge(cad_done());
+            if (cases[i].executor_delay_us) {
+                k_sleep(K_TIMEOUT_ABS_US(zp_zephyr_now_us() + cases[i].executor_delay_us));
+            }
+            const zp_radio_event event = take_cad(cases[i].expected);
+            zp_radio_step(&m.radio, zp_zephyr_now_us(), &event);
+            if (cases[i].expected == ZP_RADIO_CAD_ERROR) {
+                result(ZP_RADIO_NOT_SENT, ZP_RADIO_CAD_FAILED, 0, 0);
+                zassert_equal(m.tx_calls, 0);
+            } else if (cases[i].tx_margin_us == 1500) {
+                result(ZP_RADIO_NOT_SENT, ZP_RADIO_DEADLINE, 0, 0);
+                zassert_equal(m.tx_calls, 0);
+            } else {
+                finish_tx();
+            }
+        }
     }
 }
 

@@ -149,43 +149,46 @@ Ein nicht qualifizierbarer Start-, Stopp-, Konfigurations- oder Zeitnachweis hä
 Der Branch enthält die passive Freigabe `ab8f42d5e9d0664b9ac48f818db0044dc056a501` und `d2038b51afe7b3eb1cbc2120e18391a935ac513a`. Die Builds und Replays verwenden ZInkCore `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` sowie Zephyr `add26c03d61f469481fefca6256da82a3aff831a`. Host Linux x86_64, GCC 14.2.0, Python 3.13.5, CMake 3.31.6, Ninja 1.12.1, West 1.5.0. Firmware mit Zephyr SDK 1.0.1 und Arm-/Xtensa-GCC 14.3.0.
 
 ```bash
-cmake -S . -B /tmp/zp-active-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
-cmake --build /tmp/zp-active-release
-ctest --test-dir /tmp/zp-active-release --output-on-failure
+cmake -S . -B /tmp/zp-p2-host-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zp-p2-host-release
+ctest --test-dir /tmp/zp-p2-host-release -V
 
-cmake -S . -B /tmp/zp-active-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+cmake -S . -B /tmp/zp-p2-host-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
   '-DCMAKE_C_FLAGS=-Werror -fno-pie' -DCMAKE_EXE_LINKER_FLAGS=-no-pie -DZEPHPACKET_SANITIZERS=ON
-cmake --build /tmp/zp-active-asan
+cmake --build /tmp/zp-p2-host-asan
 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  ctest --test-dir /tmp/zp-active-asan --output-on-failure
+  ctest --test-dir /tmp/zp-p2-host-asan -V
 
-cmake -S . -B /tmp/zp-active-library -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+cmake -S . -B /tmp/zp-p2-host-library -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
   -DCMAKE_C_FLAGS=-Werror -DBUILD_TESTING=OFF
-cmake --build /tmp/zp-active-library
+cmake --build /tmp/zp-p2-host-library
 
 integration/zephyr/test-rx-baseline.sh /path/to/ZInkCore
 repo=$PWD
 candidate=$(integration/zephyr/prepare-candidates.sh /path/to/ZInkCore /path/to/0A-West)
 ZEPHYR_SDK_INSTALL_DIR=/path/to/sdk-1.0.1 CMAKE_BUILD_PARALLEL_LEVEL=6 \
+  SOURCE_DATE_EPOCH=1796601600 TZ=UTC \
   integration/zephyr/build-candidates.sh "$candidate"
 (
   cd "$candidate"
   export ZEPHYR_TOOLCHAIN_VARIANT=host
   for profile in OFF ON; do
-    west build -p always -b native_sim/native/64 -d "zp-active-sim-$profile" \
+    west build -p always -b native_sim/native/64 -d "zp-p2-sim-$profile" \
       "$repo/integration/zephyr/tests" -- -DZP_DUAL_PASSIVE="$profile"
-    timeout 25 "zp-active-sim-$profile/zephyr/zephyr.exe"
+    timeout 25 "zp-p2-sim-$profile/zephyr/zephyr.exe"
   done
 )
 ```
 
 Der Matrixlauf verwendete den bereits präparierten isolierten West-Arbeitsbereich und Pristine-Build-Verzeichnisse. Auf einem separaten `git archive` des ZInkCore-Pins liefen `python3 zephcore/scripts/board_manifest.py check` und `CMAKE_BUILD_PARALLEL_LEVEL=4 python3 tests/run.py run`. Im unveränderten Baseline-0A-Arbeitsbereich liefen beide `sha256sum -c`-Prüfungen mit `docs/baseline/zinkcore-artifacts.sha256` und `docs/baseline/heltec-v3/artifacts.sha256`. Kein Host-/Simulatortest wurde übersprungen. LeakSanitizer war deaktiviert.
 
-Für den zusätzlich instrumentierten Simulator denselben `west build`-Aufruf mit einem eigenen Build-Verzeichnis (`zp-active-san-$profile`) und den CMake-Argumenten `-DCONFIG_ASAN=y -DCONFIG_UBSAN=y` verwenden. Ausführen mit `ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 25 "zp-active-san-$profile/zephyr/zephyr.exe"`. Ergebnis 11/11 je Profil. Die passive Referenz hatte je Profil 6/6.
+Für den zusätzlich instrumentierten Simulator denselben `west build`-Aufruf mit einem eigenen Build-Verzeichnis (`zp-p2-san-$profile`) und den CMake-Argumenten `-DCONFIG_ASAN=y -DCONFIG_UBSAN=y` verwenden. Ausführen mit `ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 25 "zp-p2-san-$profile/zephyr/zephyr.exe"`. Ergebnis nach der P2-Korrektur 14/14 je Profil. Die passive Referenz `ab8f42d` wurde mit denselben beiden normalen Simulatorprofilen separat neu gebaut und besteht je Profil 6/6.
 
-Den gepaarten Heltec-Vergleich im selben präparierten West-Arbeitsbereich zuerst aus einem sauberen Checkout von `phase2-passive-reviewed` und danach aus dem Adapterbranch ausführen. Für beide Checkouts `SOURCE_DATE_EPOCH=1796601600 TZ=UTC` setzen und `integration/zephyr/build-candidates.sh "$candidate" heltec-ble` sowie `integration/zephyr/build-candidates.sh "$candidate" heltec-wifi` aufrufen. Vor dem zweiten Durchlauf pro Profil App, MCUboot und deren `.config` sichern. Danach mit `cmp` vergleichen und im West-Verzeichnis `sha256sum -c` gegen [das Review-Manifest](phase2-zephyr/active-review-artifacts.sha256) ausführen.
+Für den gepaarten Heltec-Vergleich aus denselben Pristine-Builds des Adapterbranches pro Heltec-Profil die App, MCUboot und beide `.config`-Dateien sichern. Im West-Verzeichnis zuvor `sha256sum -c` gegen [das Review-Manifest](phase2-zephyr/active-review-artifacts.sha256) ausführen. Danach aus einem sauberen Checkout von `phase2-passive-reviewed` im selben West-Arbeitsbereich mit `SOURCE_DATE_EPOCH=1796601600 TZ=UTC` die beiden Aufrufe `integration/zephyr/build-candidates.sh "$candidate" heltec-ble` und `integration/zephyr/build-candidates.sh "$candidate" heltec-wifi` ausführen. App, MCUboot und beide Konfigurationen pro Profil mit `cmp` vergleichen.
 
-Die fünf neuen Simulatorfälle laufen für beide Chipmodelle und beide RX-Profile. Sie umfassen die Chipbefehle für CAD-only und phasenspezifisches DIO-Routing, die Mindest- und Höchstdauer für CAD, CAD-busy und fehlendes CAD-DIO, exklusiven TX-Start, einen blockierten und einen unsicheren Handoff, IRQ auf und nach der Grenze, fehlenden IRQ, IRQ während Standby auch bei Stoppfehler sowie fehlende RF-Endzeit, erzwungenen Zeitdomänenwechsel, SPI-/Modusfehler und konsumierten LR1110-Resetstatus. Ein altes Token und ein CAD-DIO mit demselben Token in der TX-Phase werden verworfen. Konfigurationsfehler und die anschließende Beobachtungssperre sind separat geprüft.
+Die acht Adapter-Simulatorfälle laufen für beide Chipmodelle und beide RX-Profile. Sie umfassen die Chipbefehle für CAD-only und phasenspezifisches DIO-Routing, die Mindest- und Höchstdauer für CAD, CAD-busy und fehlendes CAD-DIO, exklusiven TX-Start, einen blockierten und einen unsicheren Handoff, IRQ auf und nach der Grenze, fehlenden IRQ, IRQ während Standby auch bei Stoppfehler sowie fehlende RF-Endzeit, erzwungenen Zeitdomänenwechsel, SPI-/Modusfehler und konsumierten LR1110-Resetstatus. Ein altes Token und ein CAD-DIO mit demselben Token in der TX-Phase werden verworfen. Konfigurationsfehler und die anschließende Beobachtungssperre sind separat geprüft.
+
+Die P2-Regressionen prüfen `ClearIrqStatus` bei 200, 6.900, 7.000 und 7.200 µs ab TX-Dispatch gegen eine exklusive Auftragsfrist von 7.000 µs. Bei unbestätigter Funkruhe werden Folgeaufträge abgewiesen. Erst erfolgreicher Reset und das anschließende Beobachtungsfenster geben die Admission wieder frei. Weitere Fehlerfälle decken CAD-Parameter, DIO-Routing in CAD und TX sowie das CAD-Startkommando ab. Beim CAD prüfen die Modelle Flanken direkt nach dem Kommando sowie vor, auf und nach der Mindestgrenze bei unterschiedlichen SPI-Zeiten. Zusätzlich laufen Befunde an der Executor-Obergrenze, verspätete Verarbeitung einer rechtzeitigen Flanke und die exklusive TX-Startfrist bei Gleichheit und 1 µs zusätzlichem Spielraum. Für den Negativlauf die neue `test_chip_adapter.c` in einen separaten Checkout von `d48edee` übernehmen und dort MeshCore-only auf `native_sim/native/64` bauen und starten. Beide Review-Regressionsfälle schlagen mit den alten Adapterquellen an, auch wenn der Negativlauf zuerst LR1110 prüft.
 
 ## Hardwareabnahme der aktiven Adapter
 

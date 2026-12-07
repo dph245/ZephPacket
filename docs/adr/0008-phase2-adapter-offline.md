@@ -1,6 +1,6 @@
 # ADR-0008 – Gemeinsamer Offline-Adapter für SX1262 und LR1110
 
-**7. Dezember 2026. Zur unabhängigen Review.** Die passive Basis ist `phase2-passive-reviewed` auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. [ADR 0006](0006-phase2-offline-kandidaten.md) und [ADR 0007](0007-phase2-meshcore-rx.md) gelten für die Geräte-Builds weiter.
+**7. Dezember 2026. P2-Korrektur zu `d48edee` zur unabhängigen Nachprüfung.** Die passive Basis ist `phase2-passive-reviewed` auf `ab8f42d5e9d0664b9ac48f818db0044dc056a501`. [ADR 0006](0006-phase2-offline-kandidaten.md) und [ADR 0007](0007-phase2-meshcore-rx.md) gelten für die Geräte-Builds weiter.
 
 ## Entscheidung
 
@@ -9,6 +9,12 @@ Der Adapter unter `integration/zephyr/active` läuft in `native_sim`. Der gemein
 SX1262 liest IRQ und Modus getrennt. Damit bleibt ein eindeutiger IRQ-Befund bei Ausfall der Modusabfrage erhalten. LR1110 liest Status, Modus, Resetursache und IRQ-Wort in einem direkten SPI-Lesezugriff. Wenn die Antwort verloren geht oder eine Resetursache meldet, entwertet das die weitere Evidenz für die laufende Operation. Ein späterer sauberer Read kann das zuvor gelesene Resetfeld nicht wiederherstellen.
 
 Der Executor sperrt weitere Trigger vor dem Stopp. Er übernimmt die Flanke vor oder während der Standby-Transaktion, schließt die Capture-Ablage und übernimmt ihren Befund vor dem IRQ-Clear. `TX_DONE` für T1 benötigt im Modell eine eigene RF-Endzeit. Für die Wiederfreigabe nach Stopp braucht es eine erfolgreiche Standby-Transaktion, bestätigten Chipmodus und den separaten Nachweis der Funkruhe. Bei gesperrtem synchronem Handoff kann das Modell `TX_NO_RF` liefern. Unsicherer Handoff, Timeout-Flag und Registerstille beweisen kein ausgebliebenes RF. Ein Zeitdomänenwechsel verwirft den Endzeitbezug.
+
+## Korrekturen aus der unabhängigen Review
+
+Der Executor registriert TX-Token und Watchdog vor der ersten vorbereitenden SPI-Transaktion. DIO-Capture öffnet erst nach erfolgreicher Vorbereitung. Die explizite Beobachtung vor der Vorbereitung belegt Nicht-Senden für das Token, wenn der Executor den einzigen synchronen TX-Handoff endgültig auslässt. Die Beobachtung behält ihren Zeitstempel auch dann, wenn der SPI-Fehler nach Auftrags- und IRQ-Frist zurückkehrt. Der Manager erhält die Nullbuchung und die Wiederherstellung getrennt über `stop_and_resolve`. Standby, Chipstatus, die unabhängige Ruhebestätigung sowie erneutes IRQ-Clear und DIO-low entscheiden über die Einsatzbereitschaft. Ein ausbleibender Ruhebeleg führt zum bestehenden Manager-Fehlerzustand. Beim CAD-Start führen Fehler in Parameterprogrammierung, IRQ-Clear, DIO-Routing und Startkommando über den CAD-Abbruch zur Wiederherstellung.
+
+Die CAD-Startzeit hat einen eigenen Bezug. Im synchronen Modell ist die erfolgreiche Rückkehr des CAD-Kommandos eine obere Grenze für den Start. Eine zuvor erfasste Flanke oder eine Flanke vor Ablauf der Mindestdauer ab dieser Grenze liefert `CAD_ERROR`. Die Obergrenze für die Verarbeitung im Executor und der Capture-Timeout gelten ab Dispatch. Die exklusive TX-Startfrist wird vor dem Handoff erneut geprüft. Token und Operationskennung bleiben für CAD und TX maßgeblich.
 
 ## Gerätegrenze
 
