@@ -27,7 +27,14 @@
  	int8_t cad_peak_offset;
 --- a/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
 +++ b/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
-@@ -323,135 +323,62 @@
+@@ -10,5 +10,6 @@
+ #include <zephyr/drivers/lora.h>
+ 
++#include <zephyr/zephpacket/sx1262_p1.h>
+ #include "lora_radio_zc.h"
+ 
+ #include <zephyr/logging/log.h>
+@@ -323,135 +324,89 @@
  
  /* -- CAD -- */
  
@@ -52,13 +59,24 @@
 -
 -	ret = zc_leave_rx(dev);
 +	bool locked = false;
++#ifdef ZP_SX1262_P1
++	struct zp_p1_cad trace;
++	zp_p1_cad_begin(&trace, dev, dispatch_us, budget_us);
++	zp_p1_stage(dev, ZP_P1_LEAVE_RX, 0);
++#endif
 +	int ret = zc_leave_rx(dev);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_RESULT, ret);
++#endif
 +
  	if (ret < 0) {
 +		zp_hw_io_error(ret, false);
 +		const int recovered = zp_hw_cad_recover(dev, &ops->candidate_cad);
 +		zc->candidate_locked |= recovered < 0;
 +		common->configured = !zc->candidate_locked;
++#ifdef ZP_SX1262_P1
++		zp_p1_cad_end(ret, zc->candidate_locked);
++#endif
  		return ret;
  	}
  
@@ -77,6 +95,9 @@
 +	if (locked || zc->candidate_locked) {
 +		common->configured = false;
 +		zc->candidate_locked = true;
++#ifdef ZP_SX1262_P1
++		zp_p1_cad_end(ret, true);
++#endif
  		return ret;
  	}
  
@@ -164,15 +185,28 @@
 -		waiter->status = detected ? 1 : 0;
 -		k_sem_give(&waiter->done);
 -	}
-+		if (ops->cad_rx_arm(dev) < 0) {
++#ifdef ZP_SX1262_P1
++		zp_p1_stage(dev, ZP_P1_FOLLOW_RX, 0);
++#endif
++		const int armed = ops->cad_rx_arm(dev);
++#ifdef ZP_SX1262_P1
++		zp_p1_io(dev, ZP_P1_RESULT, armed);
++#endif
++		if (armed < 0) {
 +			atomic_set(&zc->cad_rx_state, LORA_RADIO_ZC_CAD_RX_IDLE);
 +			common->configured = false;
 +			zc->candidate_locked = true;
++#ifdef ZP_SX1262_P1
++			zp_p1_cad_end(-EIO, true);
++#endif
 +			return -EIO;
 +		}
 +		common->op = zc->rx_resume;
 +		zc->rx_resume = LORA_RADIO_OP_NONE;
 +	}
++#ifdef ZP_SX1262_P1
++	zp_p1_cad_end(ret, false);
++#endif
 +	return ret;
 +}
 +
@@ -196,7 +230,7 @@
  	k_mutex_lock(&common->lock, K_FOREVER);
  
  	if (!common->configured) {
-@@ -459,12 +386,14 @@
+@@ -459,12 +401,14 @@
  		goto unlock;
  	}
  
@@ -212,7 +246,7 @@
  
  	if (common->op == LORA_RADIO_OP_CAD) {
  		/* Back to rest: the caller re-enters its reception */
-@@ -482,77 +411,51 @@
+@@ -482,77 +426,51 @@
  {
  	bool in_rx;
  
@@ -313,7 +347,7 @@
  
  	if (ret > 0 && !in_rx) {
  		/* No reception to stay in: the radio went to rest, so there is
-@@ -592,104 +495,8 @@
+@@ -592,104 +510,8 @@
  int lora_radio_zc_send_async(const struct device *dev, uint8_t *data_buf, uint32_t data_len,
  			     struct k_poll_signal *async)
  {
@@ -422,7 +456,14 @@
  /* -- Receive -- */
 --- a/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
 +++ b/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
-@@ -47,6 +47,68 @@
+@@ -9,5 +9,6 @@
+ #include <zephyr/sys/byteorder.h>
+ 
++#include <zephyr/zephpacket/sx1262_p1.h>
+ #include "sx126x.h"
+ #include "sx126x_zc.h"
+ #include <zephyr/drivers/lora/sx126x_ext.h>
+@@ -47,6 +48,116 @@
  	return data->config.cad.mode == LORA_CAD_MODE_LBT;
  }
  
@@ -439,16 +480,33 @@
 +		return ret;
 +	}
 +	const unsigned int command = (status >> 1) & 7U;
-+
-+	return ((status >> 4) & 7U) == 2U && (command == 2U || command == 6U) ? 0 : -EIO;
++	ret = ((status >> 4) & 7U) == 2U && (command == 2U || command == 6U) ? 0 : -EIO;
++#ifdef ZP_SX1262_P1
++	zp_p1_raw(dev, &status, 1, command);
++	zp_p1_io(dev, ZP_P1_CHECK, ret);
++#endif
++	return ret;
 +}
 +
 +static int sx126x_candidate_read_irq(const struct device *dev, uint32_t *irq, bool *standby)
 +{
++#ifdef ZP_SX1262_P1
++	zp_p1_stage(dev, ZP_P1_IRQ, SX126X_CMD_GET_IRQ_STATUS);
++#endif
 +	int ret = sx126x_candidate_irq(dev, irq);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_RESULT, ret);
++#endif
 +
 +	if (ret == 0) {
-+		*standby = sx126x_candidate_verify_standby(dev) == 0;
++#ifdef ZP_SX1262_P1
++		zp_p1_stage(dev, ZP_P1_IRQ_MODE, SX126X_CMD_GET_STATUS);
++#endif
++		int mode = sx126x_candidate_verify_standby(dev);
++#ifdef ZP_SX1262_P1
++		zp_p1_io(dev, ZP_P1_RESULT, mode);
++#endif
++		*standby = mode == 0;
 +	}
 +	return ret;
 +}
@@ -457,21 +515,44 @@
 +{
 +	const struct sx126x_hal_config *cfg = dev->config;
 +
-+	return gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_DISABLE);
++#ifdef ZP_SX1262_P1
++	zp_p1_stage(dev, zp_p1_in_recovery(dev) ? ZP_P1_MASK : ZP_P1_PREP_MASK, 0);
++#endif
++	int ret = gpio_pin_interrupt_configure_dt(&cfg->dio1, GPIO_INT_DISABLE);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_RESULT, ret);
++#endif
++	return ret;
 +}
 +
 +static int sx126x_candidate_fence(const struct device *dev)
 +{
 +	const struct sx126x_hal_config *cfg = dev->config;
++#ifdef ZP_SX1262_P1
++	const bool recovery = zp_p1_in_recovery(dev);
++	zp_p1_stage(dev, recovery ? ZP_P1_CLEAR : ZP_P1_PREP_CLEAR, SX126X_CMD_CLR_IRQ_STATUS);
++#endif
 +	int ret = sx126x_zc_irq_clear(dev, 0x03ff);
-+	if (ret == 0 && gpio_pin_get_dt(&cfg->dio1) != 0) {
-+		ret = -EIO;
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_RESULT, ret);
++#endif
++	if (ret == 0) {
++		const int level = gpio_pin_get_dt(&cfg->dio1);
++		ret = level != 0 ? -EIO : 0;
++#ifdef ZP_SX1262_P1
++		zp_p1_stage(dev, recovery ? ZP_P1_DIO : ZP_P1_PREP_DIO, 0);
++		zp_p1_io(dev, ZP_P1_GPIO_LEVEL, level);
++		zp_p1_io(dev, ZP_P1_RESULT, ret);
++#endif
 +	}
 +	return ret;
 +}
 +
 +static int sx126x_candidate_prepare(const struct device *dev)
 +{
++#ifdef ZP_SX1262_P1
++	zp_p1_stage(dev, ZP_P1_PREP_STANDBY, SX126X_CMD_SET_STANDBY);
++#endif
 +	int ret = sx126x_cad_start(dev);
 +
 +	if (ret == 0) {
@@ -483,15 +564,23 @@
 +static int sx126x_candidate_trigger(const struct device *dev)
 +{
 +	const struct sx126x_hal_config *cfg = dev->config;
++#ifdef ZP_SX1262_P1
++	zp_p1_stage(dev, ZP_P1_ARM, 0);
++#endif
 +	int ret = zp_hw_dio_arm(&cfg->dio1);
-+
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_RESULT, ret);
++	if (ret == 0) {
++		zp_p1_stage(dev, ZP_P1_TRIGGER, SX126X_CMD_SET_CAD);
++	}
++#endif
 +	return ret < 0 ? ret : sx126x_hal_write_cmd(dev, SX126X_CMD_SET_CAD, NULL, 0);
 +}
 +
  static int sx126x_zc_cad_stop(const struct device *dev)
  {
  	return sx126x_set_standby(dev, SX126X_STANDBY_RC);
-@@ -62,7 +124,10 @@
+@@ -62,7 +173,10 @@
  	uint8_t rxbuf[3];
  
  	sys_put_be24(tmo, rxbuf);
@@ -503,7 +592,7 @@
  }
  
  static uint32_t sx126x_zc_cad_timeout_ms(const struct device *dev)
-@@ -97,7 +162,18 @@
+@@ -97,7 +211,18 @@
  	.irq_peek = sx126x_zc_irq_peek,
  	.irq_clear = sx126x_zc_irq_clear,
  	.lbt = sx126x_zc_lbt,

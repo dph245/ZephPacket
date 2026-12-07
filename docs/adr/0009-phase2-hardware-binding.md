@@ -14,6 +14,10 @@ Der Companion fragt jetzt beim Verwenden seines Cache die Treibergültigkeit unt
 
 Das Heltec-BLE-Abnahmeprofil aktiviert Diagnose für eindeutig klassifizierte AX.25-Frames und verwendet dafür den bestehenden RX-Ring und die deferred UART-Logs. Der RX-Callback erfasst Metadaten ohne Formatierung. Das Dekodieren und der Log-Aufruf erfolgen im Mesh-Executor nach bestätigter PHY-CRC und Klassifikation. Ein begrenzter Leser entnimmt Radioereignisse aus dem vorhandenen FIFO. Verschiedene Debuglogs und Trace-Zeitpunkte bleiben getrennt. Das BLE-Profil erhält die bestehende Companion-API und die 120 Kontakte. Physischer LoRa-TX bleibt gesperrt. Duty-Cycle-RX bleibt im Abnahmeprofil deaktiviert. [Verfahren und offene Geräteprüfungen](../phase2-zephyr/HELTEC_ACCEPTANCE.md)
 
+## P1-Diagnose für Heltec V3
+
+Nach CAD_ERROR und wiederholtem CONFIG/LOCKED bleibt die Geräteabnahme angehalten. Das separate Diagnoseprofil sichert zwei Erstfehler unter dem bestehenden Chipbesitz. Rohantworten aus dem vorhandenen SPI-Transfer sind von der Chipstatusprüfung und vom freigegebenen IRQ-Wort getrennt. Recovery-Schritte behalten ihre ursprünglichen Rückgabewerte und die Zuordnung zum auslösenden CAD-Token. Die gepinnte Befehlsfolge, Fristprädikate, Fehlerbehandlung und Sperren behalten ihre Bedeutung. Die UART-Ausgabe erfolgt im bestehenden Workqueue-Leser nach Veröffentlichung. Physischer LoRa-TX bleibt gesperrt, Duty-Cycle-RX bleibt deaktiviert. [Diagnose und Geräteverfahren](../phase2-zephyr/SX1262_P1_DIAGNOSIS.md)
+
 ## Nacharbeit zu `0b59ede`
 
 Der LR1110 speichert `HEADER_ERROR` als Korrekturbedarf der laufenden RX-Operation vor dem selektiven IRQ-Clear. Die aktuelle IRQ-Auswertung behält ihre eigene Maske für die Zustellentscheidung. Ein späterer `RX_DONE` kann daher ein gültiges Paket liefern. Nach dem Payload-Read folgen bei gespeichertem Korrekturbedarf bestätigter Standby und RX-Puffer-Clear. Erfolg, Operationsende oder ein Abbruch mit RX-Sperre verwerfen den Korrekturbedarf. Jedes neue Hardware-RX beginnt mit leerem Korrekturstatus.

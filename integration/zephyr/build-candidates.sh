@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if (( $# < 1 || $# > 2 )); then
-  echo "Usage: $0 PREPARED_ISOLATED_WEST_DIR [m1|t1000|heltec-ble|heltec-wifi|heltec-acceptance]" >&2
+  echo "Usage: $0 PREPARED_ISOLATED_WEST_DIR [m1|t1000|heltec-ble|heltec-wifi|heltec-acceptance|heltec-sx1262-p1]" >&2
   exit 2
 fi
 integration=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -15,14 +15,19 @@ case "${ZP_DIAG_RING:-0}" in
   1) suffix=-diag ;;
   *) echo "ZP_DIAG_RING must be 0 or 1" >&2; exit 2 ;;
 esac
-if [[ "$board_selection" == heltec-acceptance ]]; then
+export ZP_SX1262_P1=0
+if [[ "$board_selection" == heltec-acceptance || "$board_selection" == heltec-sx1262-p1 ]]; then
   export ZP_DIAG_RING=1 ZP_RX_ACCEPTANCE=1
   suffix=-acceptance
+  if [[ "$board_selection" == heltec-sx1262-p1 ]]; then
+    export ZP_SX1262_P1=1
+    suffix=
+  fi
 else
   export ZP_RX_ACCEPTANCE=0
 fi
 case "$board_selection" in
-  all|m1|t1000|heltec-ble|heltec-wifi|heltec-acceptance) ;;
+  all|m1|t1000|heltec-ble|heltec-wifi|heltec-acceptance|heltec-sx1262-p1) ;;
   *) exit 2 ;;
 esac
 # A scratch copy is explicitly marked by prepare-candidates.sh. Never patch
@@ -47,6 +52,8 @@ fi
 mkdir -p zephcore/patches/zephyr-new/include/zephyr/zephpacket
 cad_header=zephcore/patches/zephyr-new/include/zephyr/zephpacket/cad.h
 cmp -s "$integration/hardware/cad.h" "$cad_header" || cp "$integration/hardware/cad.h" "$cad_header"
+p1_header=zephcore/patches/zephyr-new/include/zephyr/zephpacket/sx1262_p1.h
+cmp -s "$integration/hardware/sx1262_p1.h" "$p1_header" || cp "$integration/hardware/sx1262_p1.h" "$p1_header"
 spim_header=zephcore/patches/zephyr-new/include/zephyr/zephpacket/spim_nss.h
 cmp -s "$integration/hardware/spim_nss.h" "$spim_header" || cp "$integration/hardware/spim_nss.h" "$spim_header"
 hw_patch=zephcore/patches/zephyr/9999-zephpacket-zz-hardware.patch
@@ -88,13 +95,13 @@ for name in "${boards[@]}"; do
   case "$name" in
     m1) board=thinknode_m1 ;;
     t1000) board=t1000_e ;;
-    heltec-ble|heltec-wifi|heltec-acceptance)
+    heltec-ble|heltec-wifi|heltec-acceptance|heltec-sx1262-p1)
       board=heltec_wifi_lora32_v3/esp32s3/procpu
       args+=(--sysbuild)
       conf="$repo/docs/baseline/heltec-v3/ble/wifi_companion.conf"
       if [[ "$name" == heltec-wifi ]]; then
         conf="$repo/docs/baseline/heltec-v3/wifi/wifi-only.conf"
-      elif [[ "$name" == heltec-acceptance ]]; then
+      elif [[ "$ZP_RX_ACCEPTANCE" == 1 ]]; then
         profiles=(dual)
         conf+=";$integration/hardware/heltec-acceptance.conf"
       fi

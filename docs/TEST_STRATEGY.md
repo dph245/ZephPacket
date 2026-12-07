@@ -524,3 +524,37 @@ integration/zephyr/build-candidates.sh "$candidate" heltec-ble
 Der zweite Aufruf baut MeshCore-only und Dual ohne Abnahmelogger als Kompatibilitätsprüfung. Die aufgelöste Gerätekonfiguration und Disassembly des Abnahme-ELF belegen BLE, 120 Kontakte, deaktiviertes Duty-Cycle-RX und die bestehenden Ablehnungen für natives synchrones und asynchrones TX sowie CW. Die SX1262-HAL-Sperre deckt `SetTx`, beide Testträger-Einstiege und einen von CAD-only abweichenden Exit-Modus ab. Diese Etappe wiederholt weder die vollständige Board-Buildmatrix noch die vollständige Zephyr-Simulatormatrix. Es fanden weder Flash- noch Gerätezustandsprüfungen oder HF-Aussendungen statt.
 
 Der Linker meldet für das Abnahmeprofil 655.012 B FLASH, 95.804 B IRAM und 308.016 B DRAM. Gegenüber dem gleich gebauten Dual-Profil ohne Abnahmelogger sind das +736 B FLASH, +5.132 B IRAM und +13.088 B DRAM. Der konfigurierte Kernel-Heap bleibt bei 45.056 B, Main-/Workqueue-Stacks bei 6.144/4.096 B. MCUboot ist in den drei Builds bytegleich und stimmt mit der abgelegten Hardware-Review-Prüfsumme überein. Laufzeitreserven werden in der Geräteabnahme gemessen. Die drei Builds melden die bekannten Kconfig-Warnungen zu `HW_STACK_PROTECTION`, `MCUBOOT_UPDATE_FOOTER_SIZE` und `SETTINGS_FILE_PATH`.
+
+## Heltec SX1262 P1-Diagnose
+
+Linux x86_64, GCC/G++ 14.2.0, Python 3.13.5, CMake 3.31.6, Ninja 1.12.1, West 1.5.0 und Zephyr SDK 1.0.1/Xtensa GCC 14.3.0. Vergleichsbasis ist `b41cc66c18f5852ccc30e4c7252fe8e596828909`. Die beiden Heltec-Builds verwenden die gepinnten West-Revisionen aus der [Abnahmeanleitung](phase2-zephyr/HELTEC_ACCEPTANCE.md#build-reproduzieren).
+
+```bash
+cmake -S . -B "$release" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build "$release"
+ctest --test-dir "$release" --output-on-failure
+cmake -S . -B "$asan" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS="-Werror -fno-pie" -DCMAKE_EXE_LINKER_FLAGS=-no-pie \
+  -DZEPHPACKET_SANITIZERS=ON
+cmake --build "$asan"
+ASAN_OPTIONS=detect_leaks=0 ctest --test-dir "$asan" --output-on-failure
+integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"
+
+export ASAN_OPTIONS=detect_leaks=0
+for ticks in 10000 32768; do
+  for mode in normal sanitized; do
+    flags=()
+    if [[ "$mode" == sanitized ]]; then flags+=(--sanitizers); fi
+    python3 integration/zephyr/tests/test_sx1262_p1.py "$diagnosis" "$baseline" "$baseline_repo" \
+      --ticks "$ticks" "${flags[@]}"
+    python3 integration/zephyr/tests/test_pinned_native.py "$diagnosis" cad --ticks "$ticks" "${flags[@]}"
+  done
+done
+python3 integration/zephyr/tests/test_rx_recovery.py "$diagnosis"
+python3 integration/zephyr/tests/test_rx_recovery.py "$diagnosis" --sanitizers
+```
+
+- CTest Release 7/7 und ASan/UBSan 7/7. In diesen Läufen gab es keine übersprungenen Tests. LeakSanitizer war deaktiviert.
+- Vier P1-Vergleiche mit je 14 synthetischen Fällen. Der Vergleich zieht die gebauten SX1262-Funktionen beider West-Bäume heran. Die Reihenfolge und Anzahl der SPI-/GPIO-Aufrufe, der virtuelle Funkzeitverlauf, die Rückgaben und Sperren stimmen überein. Die Prüfungen der Datensätze trennen BUSY, Transferfehler und verworfenen Status trotz plausiblem IRQ-Wort. Die Recovery-Injektionen prüfen alle fünf Teilschritte, den ursprünglichen GPIO-Fehler, Auslöser und Token sowie den Erhalt des ersten Datensatzes über Wiederholungen. Die HAL-Stichproben zu den gesperrten TX-Einstiegen erreichen keinen SPI-Aufruf. Vier weitere native CAD-Fristprüfungen bestanden.
+- Companion-/native RX-Recovery-Harness für SX1262 und LR1110 regulär und mit ASan/UBSan bestanden. Abgedeckt sind asynchrone Sperre, erneute Konfiguration trotz Cache, Fehler bei Recovery oder Modemkonfiguration, begrenzte Wartungsversuche und RX-Wiederanlauf. Gepinnter MeshCore-Host-Replay 270/270 mit einmaliger bytegleicher Übergabe in beiden passiven Profilen.
+- Zwei Heltec-V3 Pristine-Builds mit geprüftem App-Kconfig-Vergleich, ELF-Disassemblierung und SHA-256. Die bekannten Kconfig-Warnungen zu `HW_STACK_PROTECTION`, `MCUBOOT_UPDATE_FOOTER_SIZE` und `SETTINGS_FILE_PATH` treten in beiden Builds auf. Der vollständige Simulatorlauf und die weitere Board-Buildmatrix wurden für diese Diagnose nicht wiederholt. Hardware, HF und Anwenderabnahme stehen aus. [Buildvergleich und Geräteverfahren](phase2-zephyr/SX1262_P1_DIAGNOSIS.md)

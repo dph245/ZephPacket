@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "cad.h"
+#include "sx1262_p1.h"
 #include "cad_timing.h"
 #include "diagnostic.h"
 #include "tx_events.h"
@@ -49,8 +50,15 @@ bool zp_hw_mark_trigger(const struct device *dev)
     if (arm)
         capture.handed_off = true;
     k_spin_unlock(&lock, key);
-    if (arm)
-        zp_diag_note(ZP_DIAG_CAD_HANDOFF, ZP_DIAG_CAD, token, zp_zephyr_now_us(), 0);
+    if (arm) {
+        const uint64_t handoff = zp_zephyr_now_us();
+#ifdef ZP_SX1262_P1
+        struct zp_p1_cad *trace = zp_p1_current_cad(dev);
+        if (trace)
+            trace->handoff = handoff;
+#endif
+        zp_diag_note(ZP_DIAG_CAD_HANDOFF, ZP_DIAG_CAD, token, handoff, 0);
+    }
     return arm;
 }
 
@@ -97,6 +105,10 @@ bool zp_hw_cad_edge(const struct device *dev)
 
 void zp_hw_io_error(int cause, bool busy)
 {
+#ifdef ZP_SX1262_P1
+    if (zp_p1_quiet_recovery())
+        return;
+#endif
     k_spinlock_key_t key = k_spin_lock(&lock);
     const bool owned = capture.owner != NULL;
     const uint64_t token = owned ? capture.token : 0;
@@ -108,10 +120,21 @@ void zp_hw_io_error(int cause, bool busy)
 int zp_hw_dio_arm(const struct gpio_dt_spec *dio)
 {
     int ret = gpio_pin_interrupt_configure_dt(dio, GPIO_INT_EDGE_TO_ACTIVE);
+#ifdef ZP_SX1262_P1
+    zp_p1_arm_io(ZP_P1_GPIO_ARM, ret);
+#endif
     if (ret == 0) {
         const int level = gpio_pin_get_dt(dio);
+#ifdef ZP_SX1262_P1
+        zp_p1_arm_io(ZP_P1_GPIO_LEVEL, level);
+#endif
         if (level != 0) {
-            gpio_pin_interrupt_configure_dt(dio, GPIO_INT_DISABLE);
+            const int masked = gpio_pin_interrupt_configure_dt(dio, GPIO_INT_DISABLE);
+#ifdef ZP_SX1262_P1
+            zp_p1_arm_io(ZP_P1_GPIO_MASK, masked);
+#else
+            (void)masked;
+#endif
             ret = level < 0 ? level : -EIO;
         }
     }
@@ -129,13 +152,27 @@ int zp_hw_cad_run(const struct device *dev, const struct zp_hw_cad_ops *ops, uin
 {
     const uint32_t minimum_us = ops->minimum_us(dev);
     const uint64_t limit_us = INT64_MAX / CONFIG_SYS_CLOCK_TICKS_PER_SEC;
-    if (!budget_us || !minimum_us || dispatch_us >= limit_us - budget_us)
+#ifdef ZP_SX1262_P1
+    struct zp_p1_cad *trace = zp_p1_current_cad(dev);
+    if (trace)
+        trace->minimum = minimum_us;
+#endif
+    if (!budget_us || !minimum_us || dispatch_us >= limit_us - budget_us) {
+#ifdef ZP_SX1262_P1
+        zp_p1_stage(dev, ZP_P1_DECISION, 0);
+        zp_p1_io(dev, ZP_P1_RESULT, -EINVAL);
+#endif
         return -EINVAL;
+    }
     const uint64_t cutoff_us = dispatch_us + budget_us;
 
     k_spinlock_key_t key = k_spin_lock(&lock);
     if (capture.owner || capture.token == UINT64_MAX) {
         k_spin_unlock(&lock, key);
+#ifdef ZP_SX1262_P1
+        zp_p1_stage(dev, ZP_P1_DECISION, 0);
+        zp_p1_io(dev, ZP_P1_RESULT, -EBUSY);
+#endif
         return -EBUSY;
     }
     capture.owner = dev;
@@ -148,14 +185,31 @@ int zp_hw_cad_run(const struct device *dev, const struct zp_hw_cad_ops *ops, uin
     capture.sealed = false;
     k_spin_unlock(&lock, key);
     k_sem_reset(&edge_wake);
+#ifdef ZP_SX1262_P1
+    if (trace)
+        trace->token = token;
+#endif
     zp_diag_note(ZP_DIAG_CAD_START, ZP_DIAG_CAD, token, dispatch_us, 0);
 
     int result = ops->prepare(dev);
     if (result == 0) {
-        result = zp_hw_cad_command_allowed(dev) ? ops->trigger(dev) : -ETIMEDOUT;
+        if (zp_hw_cad_command_allowed(dev)) {
+            result = ops->trigger(dev);
+        } else {
+            result = -ETIMEDOUT;
+#ifdef ZP_SX1262_P1
+            zp_p1_stage(dev, ZP_P1_TRIGGER, 0);
+            zp_p1_io(dev, ZP_P1_RESULT, result);
+#endif
+        }
     }
-    if (result == 0 && capture.start_upper_us == UINT64_MAX)
+    if (result == 0 && capture.start_upper_us == UINT64_MAX) {
         result = -EIO;
+#ifdef ZP_SX1262_P1
+        zp_p1_stage(dev, ZP_P1_TRIGGER, 0);
+        zp_p1_io(dev, ZP_P1_RESULT, result);
+#endif
+    }
     if (result == 0) {
         /* Wake without an IRQ on the first tick strictly after the inclusive limit. */
         const uint64_t wake_tick = k_us_to_ticks_ceil64(cutoff_us + 1);
@@ -178,7 +232,8 @@ int zp_hw_cad_run(const struct device *dev, const struct zp_hw_cad_ops *ops, uin
     }
 
     if (result == 0) {
-        if (!captured || !zp_cad_decision_in_window(now_upper_us(), dispatch_us, budget_us))
+        const uint64_t decision = captured ? now_upper_us() : 0;
+        if (!captured || !zp_cad_decision_in_window(decision, dispatch_us, budget_us))
             result = -ETIMEDOUT;
         else if (integrity_lost || !standby ||
                  !zp_cad_edge_in_window(edge_us, capture.start_upper_us, minimum_us, cutoff_us) ||
@@ -186,11 +241,29 @@ int zp_hw_cad_run(const struct device *dev, const struct zp_hw_cad_ops *ops, uin
             result = -EIO;
         else
             result = (irq & ops->detected) != 0;
+#ifdef ZP_SX1262_P1
+        if (trace)
+            trace->decision_upper = decision;
+        zp_p1_stage(dev, ZP_P1_DECISION, 0);
+        zp_p1_io(dev, ZP_P1_RESULT, result);
+#endif
     }
+
+#ifdef ZP_SX1262_P1
+    struct zp_p1_recovery recovery;
+    if (trace) {
+        zp_p1_recovery_begin(&recovery, dev, result < 0 ? ZP_P1_CAD_STOP : ZP_P1_CAD_CLEANUP, result);
+        zp_p1_stage(dev, ZP_P1_STOP, 0x80);
+    }
+#endif
 
     /* Stop with capture still open. Mask DIO before retiring the first
      * edge, and preserve its word before verify or clear can consume it. */
     const int stopped = result < 0 ? ops->standby(dev) : 0;
+#ifdef ZP_SX1262_P1
+    if (result < 0)
+        zp_p1_io(dev, ZP_P1_RESULT, stopped);
+#endif
     const int disarmed = ops->disarm(dev);
     key = k_spin_lock(&lock);
     capture.sealed = true;
@@ -202,14 +275,40 @@ int zp_hw_cad_run(const struct device *dev, const struct zp_hw_cad_ops *ops, uin
         if (!integrity_lost)
             zp_diag_note(ZP_DIAG_CAD_IRQ_STATUS, ZP_DIAG_CAD, token, stop_edge_us, (int32_t)irq);
     }
+    int verified = 0;
     if (result < 0) {
-        const int verified = ops->verify_standby(dev);
+#ifdef ZP_SX1262_P1
+        zp_p1_stage(dev, ZP_P1_STATUS, 0xc0);
+#endif
+        verified = ops->verify_standby(dev);
+#ifdef ZP_SX1262_P1
+        zp_p1_io(dev, ZP_P1_RESULT, verified);
+#endif
         standby = stopped == 0 && verified == 0;
     }
     const bool fenced = ops->fence(dev) == 0;
     const bool quiet = standby && disarmed == 0 && fenced;
-    if (result >= 0 && !zp_cad_decision_in_window(now_upper_us(), dispatch_us, budget_us))
+    const uint64_t final = result >= 0 ? now_upper_us() : 0;
+    if (result >= 0 && !zp_cad_decision_in_window(final, dispatch_us, budget_us))
         result = -ETIMEDOUT;
+#ifdef ZP_SX1262_P1
+    if (trace) {
+        trace->edge_valid = captured || captured_on_stop;
+        trace->edge = trace->edge_valid ? (captured ? edge_us : stop_edge_us) : 0;
+        trace->start_upper = capture.start_upper_us;
+        trace->irq_valid = trace->edge_valid && !integrity_lost;
+        trace->irq = irq;
+        trace->final_upper = final;
+        const int recovery_rc = (stopped || disarmed || verified || !fenced) ? -EIO : 0;
+        zp_p1_recovery_end(recovery_rc);
+        if (final && result == -ETIMEDOUT) {
+            zp_p1_stage(dev, ZP_P1_FINAL_DEADLINE, 0);
+            zp_p1_io(dev, ZP_P1_RESULT, result);
+        }
+        trace->result = result;
+        trace->result_valid = true;
+    }
+#endif
     const uint64_t observed_us = zp_zephyr_now_us();
     key = k_spin_lock(&lock);
     capture.owner = NULL;
@@ -229,12 +328,34 @@ int zp_hw_cad_run(const struct device *dev, const struct zp_hw_cad_ops *ops, uin
 
 int zp_hw_cad_recover(const struct device *dev, const struct zp_hw_cad_ops *ops)
 {
+#ifdef ZP_SX1262_P1
+    struct zp_p1_recovery recovery;
+    const struct zp_p1_cad *trace = zp_p1_current_cad(dev);
+    zp_p1_recovery_begin(&recovery, dev, trace ? ZP_P1_RX_TAKEOVER : ZP_P1_CONFIG_LOCKED,
+                         trace ? trace->steps[ZP_P1_LEAVE_RX].rc[ZP_P1_RESULT] : 0);
+    const bool quiet_log = zp_p1_quiet_recovery();
+    zp_p1_stage(dev, ZP_P1_STOP, 0x80);
+#endif
     const int stopped = ops->standby(dev);
+#ifdef ZP_SX1262_P1
+    zp_p1_io(dev, ZP_P1_RESULT, stopped);
+#endif
     const int disarmed = ops->disarm(dev);
+#ifdef ZP_SX1262_P1
+    zp_p1_stage(dev, ZP_P1_STATUS, 0xc0);
+#endif
     const int verified = ops->verify_standby(dev);
+#ifdef ZP_SX1262_P1
+    zp_p1_io(dev, ZP_P1_RESULT, verified);
+#endif
     const int fenced = ops->fence(dev);
     const int result = (stopped || disarmed || verified || fenced) ? -EIO : 0;
 
+#ifdef ZP_SX1262_P1
+    zp_p1_recovery_end(result);
+    if (result && quiet_log)
+        return result;
+#endif
     zp_diag_note(result ? ZP_DIAG_LOCKED : ZP_DIAG_RECOVERY,
                  ZP_DIAG_CONFIG, 0, zp_zephyr_now_us(), result);
     return result;

@@ -1,16 +1,17 @@
 --- a/drivers/lora/native/common/lora_radio.c
 +++ b/drivers/lora/native/common/lora_radio.c
-@@ -10,7 +10,9 @@
+@@ -10,7 +10,10 @@
  #include <zephyr/kernel.h>
  #include <zephyr/sys/util.h>
  
 +#include <zephyr/zephpacket/cad.h>
++#include <zephyr/zephpacket/sx1262_p1.h>
  #include "lora_radio.h"
 +#include "lora_radio_zc.h"
  
  #include <zephyr/logging/log.h>
  LOG_MODULE_REGISTER(lora_radio, CONFIG_LORA_LOG_LEVEL);
-@@ -201,7 +203,7 @@
+@@ -201,7 +204,7 @@
  	k_mutex_lock(&data->lock, K_FOREVER);
  
  	/* Asleep with nothing in flight, the radio cannot be asked */
@@ -19,7 +20,7 @@
  		goto unlock;
  	}
  
-@@ -269,6 +271,10 @@
+@@ -269,6 +272,10 @@
  	const struct lora_radio_config *config = dev->config;
  	struct lora_radio_data *data = dev->data;
  
@@ -30,7 +31,7 @@
  	k_work_submit_to_queue(config->work_q != NULL ? config->work_q : &k_sys_work_q,
  			       &data->irq_work);
  }
-@@ -291,12 +297,36 @@
+@@ -291,12 +298,39 @@
  
  	k_mutex_lock(&data->lock, K_FOREVER);
  
@@ -68,12 +69,15 @@
 +		ret = fn(dev, cfg);
 +		if (ret == 0) {
 +			zc->candidate_locked = false;
++#ifdef ZP_SX1262_P1
++			zp_p1_configured();
++#endif
 +		}
 +	}
  	/* A configuration that failed may have left the radio half set up */
  	data->configured = (ret >= 0);
  
-@@ -364,14 +394,14 @@
+@@ -364,14 +398,14 @@
  			  uint8_t *data_buf, uint32_t data_len,
  			  struct k_poll_signal *async)
  {
@@ -90,7 +94,7 @@
  
  	struct lora_radio_waiter waiter = {0};
  	int ret;
-@@ -535,7 +565,7 @@
+@@ -535,7 +569,7 @@
  int lora_radio_test_cw(const struct device *dev, uint32_t frequency,
  		       int8_t tx_power, uint16_t duration)
  {
@@ -101,7 +105,14 @@
  	struct lora_radio_data *data = dev->data;
 --- a/drivers/lora/native/sx126x/sx126x.c
 +++ b/drivers/lora/native/sx126x/sx126x.c
-@@ -1280,15 +1280,28 @@
+@@ -11,5 +11,6 @@
+ #include <zephyr/sys/byteorder.h>
+ 
++#include <zephyr/zephpacket/sx1262_p1.h>
+ #include "sx126x.h"
+ #include "sx126x_gfsk.h"
+ #include <zephyr/drivers/lora/sx126x_ext.h>
+@@ -1280,15 +1281,28 @@
   * counts from SetRx regardless of preamble detection, so it would fire
   * timeouts on a quiet channel.
   */
@@ -137,7 +148,7 @@
  
  	ret = sx126x_set_rx(dev, timeout_ms);
  	if (ret < 0) {
-@@ -1308,13 +1321,11 @@
+@@ -1308,13 +1322,11 @@
  static int sx126x_rx_duty_cycle_start(const struct device *dev, uint32_t rx_us,
  				      uint32_t sleep_us)
  {
@@ -156,7 +167,7 @@
  
  	ret = sx126x_set_rx_duty_cycle(dev, rx_us, sleep_us);
  	if (ret < 0) {
-@@ -2155,6 +2166,24 @@
+@@ -2155,6 +2167,33 @@
   * nSym * Tsym + 32/BW radio-side, plus IRQ latency / work-queue margin.
   * The old fixed 200 ms fit 2-symbol CAD everywhere but is exceeded by
   * 4-symbol CAD on slow presets (SF12 @ 62.5 kHz = ~262 ms). */
@@ -169,7 +180,16 @@
 +	const uint8_t requested = mc->cad.symbol_num ? mc->cad.symbol_num : 2;
 +	uint32_t bw_hz;
 +
-+	if (bandwidth_to_hz(mc->bandwidth, &bw_hz) < 0 || !bw_hz ||
++	const int bw_rc = bandwidth_to_hz(mc->bandwidth, &bw_hz);
++#ifdef ZP_SX1262_P1
++	struct zp_p1_cad *trace = zp_p1_current_cad(dev);
++	if (trace) {
++		trace->sf = mc->datarate;
++		trace->bw_hz = bw_rc == 0 ? bw_hz : 0;
++		trace->requested_symbols = requested;
++	}
++#endif
++	if (bw_rc < 0 || !bw_hz ||
 +	    mc->datarate < 5 || mc->datarate > 12) {
 +		return 0;
 +	}
@@ -181,7 +201,7 @@
  uint32_t sx126x_cad_timeout_ms(struct sx126x_data *data)
  {
  	struct lora_modem_config *mc = &data->config;
-@@ -2262,13 +2291,10 @@
+@@ -2262,13 +2301,10 @@
  		return ret;
  	}
  
@@ -200,11 +220,12 @@
  uint8_t sx126x_cad_base_peak(const struct device *dev)
 --- a/drivers/lora/native/sx126x/sx126x_hal_common.c
 +++ b/drivers/lora/native/sx126x/sx126x_hal_common.c
-@@ -9,12 +9,13 @@
+@@ -9,12 +9,14 @@
  #include <zephyr/drivers/gpio.h>
  #include <zephyr/sys/byteorder.h>
  
 +#include <zephyr/zephpacket/cad.h>
++#include <zephyr/zephpacket/sx1262_p1.h>
  #include "sx126x.h"
  
  #include <zephyr/logging/log.h>
@@ -215,7 +236,7 @@
  
  static int spi_transfer(const struct spi_dt_spec *spi,
  			const uint8_t *hdr, size_t hdr_len,
-@@ -36,37 +37,45 @@
+@@ -36,37 +38,45 @@
  	struct spi_buf_set tx_set = { .buffers = tx_bufs, .count = count };
  	struct spi_buf_set rx_set = { .buffers = rx_bufs, .count = count };
  
@@ -286,7 +307,7 @@
  }
  
  void sx126x_hal_set_antenna_enable(const struct device *dev, bool enable)
-@@ -143,6 +152,44 @@
+@@ -143,6 +153,65 @@
  	return sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
  }
  
@@ -300,19 +321,30 @@
 +	const struct spi_buf_set tx = { .buffers = &out, .count = 1 };
 +	const struct spi_buf_set rx = { .buffers = &in, .count = 1 };
 +	int ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_BUSY_PRE, ret);
++#endif
 +
 +	if (ret < 0) {
 +		return ret;
 +	}
 +	ret = spi_transceive_dt(&config->spi, &tx, &rx);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_SPI, ret);
++#endif
 +	if (ret < 0) {
 +		zp_hw_io_error(ret, false);
 +		return ret;
 +	}
 +	const unsigned int command = (receive[1] >> 1) & 7U;
 +
-+	if (command != 2U && command != 6U) {
-+		return -EIO;
++	const int checked = command == 2U || command == 6U ? 0 : -EIO;
++#ifdef ZP_SX1262_P1
++	zp_p1_raw(dev, receive, sizeof(receive), command);
++	zp_p1_io(dev, ZP_P1_CHECK, checked);
++#endif
++	if (checked < 0) {
++		return checked;
 +	}
 +	*irq = sys_get_be16(&receive[2]);
 +	return 0;
@@ -325,13 +357,23 @@
 +	const uint8_t hdr = SX126X_CMD_GET_STATUS;
 +	int ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
 +
-+	return ret < 0 ? ret : spi_transfer(&config->spi, &hdr, 1, status, 1, true);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_BUSY_PRE, ret);
++#endif
++	if (ret < 0) {
++		return ret;
++	}
++	ret = spi_transfer(&config->spi, &hdr, 1, status, 1, true);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_SPI, ret);
++#endif
++	return ret;
 +}
 +
  int sx126x_hal_write_cmd(const struct device *dev, uint8_t opcode,
  			 const uint8_t *data, size_t len)
  {
-@@ -150,17 +197,32 @@
+@@ -150,17 +219,59 @@
  	uint8_t hdr[1] = { opcode };
  	int ret;
  
@@ -345,21 +387,45 @@
 +	    (opcode == SX126X_CMD_SET_CAD_PARAMS && (len != 7 || data[3] != 0))) {
 +		return zp_hw_refuse_tx();
 +	}
++#ifdef ZP_SX1262_P1
++	zp_p1_write_begin(dev, opcode, opcode == SX126X_CMD_SET_CAD_PARAMS ? data : NULL);
++#endif
 +	if (opcode == SX126X_CMD_SET_CAD && !zp_hw_cad_command_allowed(dev)) {
++#ifdef ZP_SX1262_P1
++		zp_p1_io(dev, ZP_P1_RESULT, -ETIMEDOUT);
++#endif
 +		return -ETIMEDOUT;
 +	}
 +
 +	ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_BUSY_PRE, ret);
++#endif
 +	if (ret < 0) {
++#ifdef ZP_SX1262_P1
++		zp_p1_io(dev, ZP_P1_RESULT, ret);
++#endif
 +		return ret;
 +	}
 +
 +	if (opcode == SX126X_CMD_SET_CAD && !zp_hw_mark_trigger(dev)) {
++#ifdef ZP_SX1262_P1
++		zp_p1_io(dev, ZP_P1_RESULT, -ETIMEDOUT);
++#endif
 +		return -ETIMEDOUT;
 +	}
  	ret = spi_transfer(&config->spi, hdr, sizeof(hdr), (uint8_t *)data, len, false);
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_SPI, ret);
++#endif
  	if (ret < 0) {
++#ifdef ZP_SX1262_P1
++		zp_p1_io(dev, ZP_P1_RESULT, ret);
++		if (!zp_p1_quiet_recovery())
++			LOG_ERR("SPI write failed: %d", ret);
++#else
  		LOG_ERR("SPI write failed: %d", ret);
++#endif
  		return ret;
  	}
  
@@ -368,7 +434,19 @@
 +	}
  	if (opcode != SX126X_CMD_SET_SLEEP) {
  		ret = sx126x_hal_wait_busy(dev, SX126X_BUSY_DEFAULT_TIMEOUT);
++#ifdef ZP_SX1262_P1
++		zp_p1_io(dev, ZP_P1_BUSY_POST, ret);
++#endif
  	} else {
+@@ -173,5 +284,8 @@
+ 
++#ifdef ZP_SX1262_P1
++	zp_p1_io(dev, ZP_P1_RESULT, ret);
++#endif
+ 	return ret;
+ }
+ 
+ int sx126x_hal_read_cmd(const struct device *dev, uint8_t opcode,
 --- a/drivers/spi/spi_context.h
 +++ b/drivers/spi/spi_context.h
 @@ -135,33 +135,46 @@

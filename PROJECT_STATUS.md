@@ -2,6 +2,12 @@
 
 Stand 7. Dezember 2026. **Die native SPI-/DIO-Anbindung ist unabhängig offline geprüft.** `main` und der annotierte Tag `phase2-hardware-binding-reviewed` verweisen auf `4d387af4db08ecd2b91ce84d289bb95820861f70`.
 
+## Phase 2 – Heltec P1-Diagnose
+
+Die praktische RX-/CAD-only-Abnahme ist nach `CAD_ERROR -EIO` und wiederholtem `CONFIG/LOCKED -EIO` angehalten. `codex/heltec-sx1262-p1-diagnosis` sichert beim Heltec-V3 BLE/UART die ersten CAD- und Recovery-Fehler einschließlich unveränderter SPI-Antworten. Die ursprüngliche Statusprüfung und die Sperren bleiben wirksam. Der im bisherigen Mitschnitt fehlende bestätigte IRQ-Snapshot grenzt die Fehlerstelle ein. Der physische Erstfehler bleibt bis zum kontrollierten Gerätelauf offen.
+
+Der Diagnose-Build und sein separater Vergleichsbuild sind erstellt. Die Hostprüfungen, Fehlernachstellungen bei beiden Tickraten und der MeshCore-Replay sind bestanden. Unabhängiges Review und die Freigabe durch den Product Owner stehen aus. [Befund und Verfahren](docs/phase2-zephyr/SX1262_P1_DIAGNOSIS.md) · [Prüfnachweise](docs/TEST_STRATEGY.md#heltec-sx1262-p1-diagnose)
+
 ## Phase 2 – Erste kontrollierte Geräteabnahme
 
 Der Entwicklungsbranch `codex/phase2-heltec-acceptance` bereitet die gemeinsame Heltec-V3-Abnahme vor. Der zusätzliche RX-Recovery-Befund trifft auf `4d387af` zu. Der native SX1262-/LR1110-Treiber kann RX/CAD nach einem Fehler asynchron sperren. Der Companion übersprang bei unveränderten Parametern die Neukonfiguration, obwohl der Treiber sie voraussetzte. Beide Cache-Shortcuts fragen jetzt die unter dem Treiber-Mutex geprüfte Gültigkeit ab. Der bestehende Wartungslauf stößt bei gesperrtem RX die vorhandene Wiederanlaufsequenz mit mindestens einer Sekunde Abstand zwischen Wartungsversuchen an. Der Treiber gibt RX/CAD erst nach bestätigter Recovery und erfolgreicher Konfiguration frei. [ADR 0009](docs/adr/0009-phase2-hardware-binding.md#heltec-abnahmekandidat-und-rx-recovery)

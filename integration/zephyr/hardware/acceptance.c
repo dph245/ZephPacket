@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "acceptance.h"
 #include "diagnostic.h"
+#include "sx1262_p1.h"
 #include "zephpacket/ax25.h"
 
 #include <stdio.h>
@@ -63,6 +64,12 @@ static void export_radio(struct k_work *work)
     struct zp_diag_record record;
     struct zp_diag_counters totals;
 
+#ifdef ZP_SX1262_P1
+    if (zp_p1_export()) {
+        k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(500));
+        return;
+    }
+#endif
     for (unsigned remaining = 8; remaining != 0 && zp_diag_pop(&record); --remaining) {
         LOG_INF("RADIO us=%llu kind=%u op=%u id=%llu token=%llu cause=%d reserve_us=%u charge_us=%u",
                 (unsigned long long)record.time_us, (unsigned)record.kind, (unsigned)record.operation,
@@ -81,6 +88,10 @@ K_WORK_DELAYABLE_DEFINE(radio_export, export_radio);
 
 void zp_acceptance_start(void)
 {
+#ifdef ZP_SX1262_P1
+    LOG_INF("ZephPacket heltec-sx1262-p1, BLE/UART, RX/CAD-only: LoRa TX and duty-cycle RX disabled");
+#else
     LOG_INF("ZephPacket Heltec BLE dual RX/CAD-only: LoRa TX and duty-cycle RX disabled");
+#endif
     k_work_schedule(&radio_export, K_NO_WAIT);
 }
