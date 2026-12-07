@@ -8,22 +8,53 @@
 
 #define CONFIG_MULTITHREADING 1
 #define K_MSEC(value) (value)
+#define K_NO_WAIT 0
+#define LOG_ERR(...) ((void)0)
+#define LOG_WRN(...) ((void)0)
+#define LR11XX_HAL_STATUS_OK 0
+#define LR11XX_HAL_STATUS_ERROR 1
 #define SPI_LOCK_ON 1U
 #define SPI_HOLD_ON_CS 2U
 #define NRF_SPIM_INT_END_MASK 1U
 #define NRF_SPIM_INT_STARTED_MASK 2U
 #define NRF_SPIM_EVENT_END 1U
 #define NRF_SPIM_EVENT_STARTED 2U
+#define NRF_SPIM_IS_320MHZ_SPIM(reg) false
 
 struct device { void *data; };
-struct spi_config { unsigned operation; };
-struct spi_buf_set { uint8_t bytes[2]; };
+struct gpio_dt_spec { const struct device *port; unsigned pin; };
+struct spi_config {
+    unsigned operation;
+    struct { bool cs_is_gpio; struct gpio_dt_spec gpio; unsigned delay; } cs;
+};
+struct spi_buf { void *buf; size_t len; };
+struct spi_buf_set { const struct spi_buf *buffers; size_t count; };
 struct k_sem { int ready; };
 typedef void (*spi_callback_t)(void);
-typedef struct { void *p_reg; } nrfx_spim_t;
+typedef struct { int unused; } NRF_SPIM_Type;
+typedef struct { NRF_SPIM_Type *p_reg; } nrfx_spim_t;
 struct spi_nrfx_common_data { nrfx_spim_t spim; };
-struct spi_context { const struct spi_config *config; bool owned; unsigned signalled;
-    const uint8_t *tx_buf; uint8_t *rx_buf; };
+struct spi_context {
+    const struct spi_config *config, *owner;
+    bool owned;
+    unsigned signalled;
+    int status;
+    const uint8_t *tx_buf;
+    uint8_t *rx_buf;
+};
+typedef int lr11xx_hal_status_t;
+struct lr11xx_hal_context {
+    const struct device *spi_dev;
+    struct spi_config spi_cfg;
+    struct gpio_dt_spec nss;
+    bool radio_is_sleeping;
+};
+static int driver_api_transceive(const struct device *dev, const struct spi_config *cfg,
+                                 const struct spi_buf_set *tx, const struct spi_buf_set *rx);
+static const struct { __typeof__(&driver_api_transceive) transceive; } spi_api = {
+    driver_api_transceive,
+};
+#define DEVICE_API_GET(class, dev) (&spi_api)
 static void spim_evt_handler(const struct device *dev, int ret);
 static void spi_nrfx_spim_common_transfer_stop(const struct device *dev);
 
@@ -32,28 +63,48 @@ static void spi_nrfx_spim_common_transfer_stop(const struct device *dev);
 
 static struct {
     const struct device *dev;
-    bool nss, running, pending_end, masked, late_callback;
-    unsigned starts, aborts, pm, complete, extra_wait;
-    int wait_mode;
+    bool nss, enabled, running, pending_end, masked, late_callback;
+    bool late_dispatch, fail_deassert, fail_assert, try_during_select, try_at_unlock;
+    bool active_at_unlock, unsafely_started;
+    unsigned starts, aborts, pm, complete, extra_wait, pulse_us, refusals;
+    int wait_mode, competition, last_error;
     uint8_t last_write[2];
 } bus;
 
-static int spi_context_lock_timeout(struct spi_context *ctx, bool async, spi_callback_t cb,
+static const struct spi_config unselected = {0};
+static const uint8_t competitor_command[] = {0x12, 0x34};
+static const struct spi_buf competitor_buf = {(void *)competitor_command, 2};
+static const struct spi_buf_set competitor_tx = {&competitor_buf, 1};
+
+static int spi_context_lock_fresh_timeout(struct spi_context *ctx, bool async, spi_callback_t cb,
                                     void *user, const struct spi_config *cfg, int timeout)
 {
     if (ctx->owned)
         return -EBUSY;
     ctx->owned = true;
+    ctx->owner = cfg;
     return 0;
+}
+static int spi_context_lock_timeout(struct spi_context *ctx, bool async, spi_callback_t cb,
+                                    void *user, const struct spi_config *cfg, int timeout)
+{
+    if (ctx->owned && ctx->owner == cfg && (cfg->operation & SPI_LOCK_ON))
+        return 0;
+    return spi_context_lock_fresh_timeout(ctx, async, cb, user, cfg, timeout);
+}
+static bool spi_context_configured(struct spi_context *ctx, const struct spi_config *cfg)
+{
+    return ctx->config == cfg;
 }
 static void spi_context_buffers_setup(struct spi_context *ctx, const struct spi_buf_set *tx,
                                       const struct spi_buf_set *rx, unsigned frame)
 {
     bus.complete = 0;
-    ctx->tx_buf = tx->bytes;
+    ctx->tx_buf = tx ? tx->buffers[0].buf : NULL;
+    ctx->rx_buf = rx ? rx->buffers[0].buf : NULL;
 }
-static bool spi_context_tx_buf_on(const struct spi_context *ctx) { return !bus.complete; }
-static bool spi_context_rx_buf_on(const struct spi_context *ctx) { return !bus.complete; }
+static bool spi_context_tx_buf_on(const struct spi_context *ctx) { return ctx->tx_buf != NULL && !bus.complete; }
+static bool spi_context_rx_buf_on(const struct spi_context *ctx) { return ctx->rx_buf != NULL && !bus.complete; }
 static size_t spi_context_max_continuous_chunk(const struct spi_context *ctx)
 {
     return bus.complete ? 0 : 2;
@@ -66,6 +117,7 @@ static void spi_context_update_rx(struct spi_context *ctx, int bytes, size_t cou
 static void spi_context_complete(struct spi_context *ctx, const struct device *dev, int status)
 {
     ++ctx->signalled;
+    ctx->status = status;
 }
 static int spi_context_wait_for_completion(struct spi_context *ctx)
 {
@@ -83,18 +135,31 @@ static int spi_context_wait_for_completion(struct spi_context *ctx)
     }
     if (ctx->signalled) {
         --ctx->signalled;
-        return 0;
+        return ctx->status;
     }
     ++bus.extra_wait;
     return -ETIMEDOUT;
 }
 static void spi_context_clear_completion(struct spi_context *ctx) { ctx->signalled = 0; }
+static void spi_context_unlock_bus(struct spi_context *ctx)
+{
+    const bool attempt = bus.try_at_unlock;
+    bus.try_at_unlock = false;
+    bus.active_at_unlock = bus.nss;
+    ctx->owned = false;
+    ctx->owner = NULL;
+    if (attempt)
+        bus.competition = driver_api_transceive(bus.dev, &unselected, &competitor_tx, NULL);
+}
 static void spi_context_release(struct spi_context *ctx, int error)
 {
     if (!(ctx->config->operation & SPI_LOCK_ON))
-        ctx->owned = false;
+        spi_context_unlock_bus(ctx);
 }
-static void spi_context_unlock_unconditionally(struct spi_context *ctx) { ctx->owned = false; }
+static void spi_context_unlock_unconditionally(struct spi_context *ctx)
+{
+    spi_context_unlock_bus(ctx);
+}
 
 static int pm_device_runtime_get(const struct device *dev)
 {
@@ -116,27 +181,42 @@ static void k_sem_reset(struct k_sem *sem) { sem->ready = 0; }
 static void k_sem_give(struct k_sem *sem) { sem->ready = 1; }
 static int k_sem_take(struct k_sem *sem, int timeout) { return sem->ready ? 0 : -ETIMEDOUT; }
 
-static void spi_nrfx_spim_common_cs_set(const struct device *dev, const struct spi_config *cfg)
+static int gpio_pin_set_dt(const struct gpio_dt_spec *gpio, int level)
 {
-    bus.nss = true;
+    if (!level && bus.fail_deassert)
+        return -EIO;
+    if (level && bus.fail_assert)
+        return -EIO;
+    bus.nss = level != 0;
+    if (level && bus.try_during_select) {
+        bus.try_during_select = false;
+        bus.competition = driver_api_transceive(bus.dev, &unselected, &competitor_tx, NULL);
+    }
+    return 0;
 }
-static void spi_nrfx_spim_common_cs_clear(const struct device *dev, const struct spi_config *cfg)
-{
-    bus.nss = false;
-}
+static void nrfy_spim_enable(NRF_SPIM_Type *registers) { bus.enabled = true; }
+static void nrfy_spim_disable(NRF_SPIM_Type *registers) { bus.enabled = false; }
+static void k_busy_wait(unsigned us) { bus.pulse_us += us; }
 static void spi_nrfx_spim_common_transfer_start(const struct device *dev,
                                                 const uint8_t *tx, size_t tx_len,
                                                 uint8_t *rx, size_t rx_len)
 {
+    if (bus.nss && tx == competitor_command)
+        bus.unsafely_started = true;
     bus.running = true;
-    bus.last_write[0] = tx[0];
-    bus.last_write[1] = tx[1];
+    if (tx && tx_len >= 2) {
+        bus.last_write[0] = tx[0];
+        bus.last_write[1] = tx[1];
+    }
+    if (rx && rx_len)
+        rx[0] = 6;
     ++bus.starts;
 }
 static void nrfx_spim_abort(nrfx_spim_t *spim)
 {
     bus.running = false;
     bus.pending_end = bus.late_callback;
+    bus.late_dispatch = bus.masked && bus.late_callback;
     ++bus.aborts;
 }
 static void nrfy_spim_int_disable(void *registers, unsigned events) {}
@@ -153,22 +233,47 @@ static unsigned irq_lock(void)
 static void irq_unlock(unsigned key)
 {
     bus.masked = false;
-    if (bus.pending_end) {
+    if (bus.pending_end || bus.late_dispatch) {
+        bus.late_dispatch = false;
         bus.pending_end = false;
         spim_evt_handler(bus.dev, 1);
     }
 }
 
+static int spi_write(const struct device *dev, const struct spi_config *cfg,
+                     const struct spi_buf_set *tx)
+{
+    return driver_api_transceive(dev, cfg, tx, NULL);
+}
+static int spi_read(const struct device *dev, const struct spi_config *cfg,
+                    const struct spi_buf_set *rx)
+{
+    return driver_api_transceive(dev, cfg, NULL, rx);
+}
+static lr11xx_hal_status_t wait_on_busy(struct lr11xx_hal_context *ctx)
+{
+    return LR11XX_HAL_STATUS_OK;
+}
+static void zp_hw_io_error(int error, bool busy) { bus.last_error = error; }
+static void zp_hw_refuse_tx(void) { ++bus.refusals; }
+static bool zp_hw_cad_command_allowed(void *dev) { return false; }
+static bool zp_hw_mark_trigger(void *dev) { return false; }
+static void zp_hw_mark_command_done(void *dev) {}
+
 /* DRIVER SOURCE */
 
-int main(void)
+static int test_spim(void)
 {
     struct driver_data data = {0};
     const struct device dev = { &data };
-    const struct spi_buf_set write = {{0x1d, 0}};
-    const struct spi_buf_set standby = {{0x80, 0x00}};
-    struct spi_config normal = {0};
-    struct spi_config held = {SPI_HOLD_ON_CS | SPI_LOCK_ON};
+    const uint8_t write_bytes[] = {0x1d, 0};
+    const uint8_t standby_bytes[] = {0x80, 0x00};
+    const struct spi_buf write_buf = {(void *)write_bytes, 2};
+    const struct spi_buf standby_buf = {(void *)standby_bytes, 2};
+    const struct spi_buf_set write = {&write_buf, 1}, standby = {&standby_buf, 1};
+    struct spi_config normal = {.cs = {true, {&dev, 1}}};
+    struct spi_config held = {.operation = SPI_HOLD_ON_CS | SPI_LOCK_ON,
+                              .cs = {true, {&dev, 1}}};
     bus.dev = &dev;
 
     for (unsigned scenario = 0; scenario < 3; ++scenario) {
@@ -198,4 +303,129 @@ int main(void)
     }
     puts("SPIM timeout NSS release, callback races, and next SetStandby passed");
     return EXIT_SUCCESS;
+}
+
+#ifdef NSS_CASE
+static const uint8_t lr_standby[] = {0x01, 0x1c};
+static const uint8_t sx_standby[] = {0x80, 0x00};
+static const uint8_t write_command[] = {0x01, 0x13};
+
+static int chip_write(struct lr11xx_hal_context *hal, const struct spi_config *cfg,
+                      bool manual, const uint8_t *bytes)
+{
+    if (manual)
+        return lr11xx_hal_write(hal, bytes, 2, NULL, 0) == LR11XX_HAL_STATUS_OK
+            ? 0 : bus.last_error;
+
+    const struct spi_buf buf = {(void *)bytes, 2};
+    const struct spi_buf_set tx = {&buf, 1};
+    return driver_api_transceive(hal->spi_dev, cfg, &tx, NULL);
+}
+
+static int test_nss(void)
+{
+    for (unsigned mode = 0; mode < 2; ++mode) {
+        const bool manual = mode == 0;
+        struct driver_data data = {0};
+        const struct device dev = {&data};
+        const struct spi_config cfg = {.cs = {true, {&dev, 1}}};
+        struct lr11xx_hal_context hal = {.spi_dev = &dev, .nss = {&dev, 2}};
+        const uint8_t *standby = manual ? lr_standby : sx_standby;
+
+        for (unsigned scenario = 0; scenario < 3; ++scenario) {
+            bus = (__typeof__(bus)){.dev = &dev};
+            bus.wait_mode = scenario == 2 ? 1 : 0;
+            bus.late_callback = scenario == 1;
+            bus.try_during_select = true;
+            CHECK(chip_write(&hal, &cfg, manual, write_command) == -ETIMEDOUT);
+            CHECK(!bus.active_at_unlock); /* ec07e21 releases the bus while HAL-NSS is active. */
+            CHECK(bus.competition == -EBUSY && !bus.unsafely_started);
+            CHECK(!bus.nss && !bus.enabled && !bus.running && !bus.pending_end &&
+                  !data.ctx.owned);
+            CHECK(data.ctx.signalled == 0 && bus.pm == 0);
+            CHECK(bus.starts == 1 && bus.aborts == (scenario < 2));
+
+            bus.wait_mode = 2;
+            CHECK(chip_write(&hal, &cfg, manual, standby) == 0);
+            CHECK(bus.starts == 2 && bus.last_write[0] == standby[0] &&
+                  bus.last_write[1] == standby[1]);
+            CHECK(!bus.nss && !data.ctx.owned && !data.ctx.signalled);
+        }
+
+        for (unsigned timeout = 0; timeout < 2; ++timeout) {
+            bus = (__typeof__(bus)){.dev = &dev, .wait_mode = timeout ? 0 : 2};
+            bus.fail_deassert = true;
+            bus.try_at_unlock = true;
+            CHECK(chip_write(&hal, &cfg, manual, write_command) ==
+                  (timeout ? -ETIMEDOUT : -EIO));
+            CHECK(bus.nss && !bus.enabled && !bus.running && bus.competition == -EIO);
+            CHECK(bus.starts == 1 && !bus.unsafely_started && bus.pm == 0);
+            CHECK(chip_write(&hal, &cfg, manual, standby) == -EIO);
+            CHECK(bus.starts == 1);
+
+            bus.fail_deassert = false;
+            bus.wait_mode = 2;
+            CHECK(chip_write(&hal, &cfg, manual, standby) == 0);
+            CHECK(bus.starts == 2 && bus.last_write[0] == standby[0] &&
+                  bus.last_write[1] == standby[1]);
+            CHECK(!bus.nss && !bus.running && !data.ctx.owned && !data.ctx.signalled);
+
+            bus.fail_assert = true;
+            CHECK(chip_write(&hal, &cfg, manual, write_command) == -EIO);
+            CHECK(bus.starts == 2 && !bus.nss && !data.ctx.owned);
+        }
+
+        if (manual) {
+            bus = (__typeof__(bus)){.dev = &dev, .wait_mode = 2};
+            hal.radio_is_sleeping = true;
+            bus.try_during_select = true;
+            CHECK(check_device_ready(&hal) == LR11XX_HAL_STATUS_OK);
+            CHECK(bus.pulse_us == 10 && bus.competition == -EBUSY);
+            CHECK(bus.starts == 0 && !bus.nss && !data.ctx.owned);
+
+            const uint8_t tx[] = {0x02, 0x0a};
+            CHECK(lr11xx_hal_write(&hal, tx, 2, NULL, 0) == LR11XX_HAL_STATUS_ERROR);
+            CHECK(bus.refusals == 1 && bus.starts == 0);
+
+            uint8_t bytes[2] = {0};
+            const uint8_t read[] = {0x02, 0x03};
+            CHECK(lr11xx_hal_read(&hal, read, 2, bytes, sizeof(bytes)) == LR11XX_HAL_STATUS_OK);
+            CHECK(bus.starts == 2 && !bus.nss && !data.ctx.owned);
+            CHECK(lr11xx_hal_direct_read(&hal, bytes, sizeof(bytes)) == LR11XX_HAL_STATUS_OK);
+            CHECK(bus.starts == 3 && !bus.nss && !data.ctx.owned);
+            CHECK(lr11xx_hal_abort_blocking_cmd(&hal) == LR11XX_HAL_STATUS_OK);
+            CHECK(bus.starts == 4 && !bus.nss && !data.ctx.owned);
+        }
+    }
+
+    struct driver_data data = {0};
+    const struct device dev = {&data};
+    bus = (__typeof__(bus)){.dev = &dev, .wait_mode = 2};
+    const struct spi_config hold_only = {
+        .operation = SPI_HOLD_ON_CS, .cs = {true, {&dev, 1}},
+    };
+    const struct spi_config hold_locked = {
+        .operation = SPI_HOLD_ON_CS | SPI_LOCK_ON, .cs = {true, {&dev, 1}},
+    };
+    const struct spi_buf own_buf = {(void *)write_command, 2};
+    const struct spi_buf_set own_tx = {&own_buf, 1};
+    CHECK(driver_api_transceive(&dev, &hold_only, &own_tx, NULL) == 0);
+    CHECK(!bus.nss && !data.ctx.owned);
+    CHECK(driver_api_transceive(&dev, &hold_locked, &own_tx, NULL) == 0);
+    CHECK(bus.nss && data.ctx.owned);
+    CHECK(driver_api_transceive(&dev, &unselected, &competitor_tx, NULL) == -EBUSY);
+    CHECK(driver_api_release(&dev, &hold_locked) == 0);
+    CHECK(!bus.nss && !data.ctx.owned);
+    puts("SPIM driver and LR1110 HAL NSS, exclusive recovery and SetStandby passed");
+    return EXIT_SUCCESS;
+}
+#endif
+
+int main(void)
+{
+#ifdef NSS_CASE
+    return test_nss();
+#else
+    return test_spim();
+#endif
 }

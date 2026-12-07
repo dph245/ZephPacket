@@ -4,18 +4,18 @@ Stand 7. Dezember 2026. **Der Offline-Adapter ist unabhängig nachgeprüft und f
 
 ## Phase 2 – Native SPI-/DIO-Anbindung
 
-Die Korrektur zu `83d5002` auf `codex/phase2-hardware-binding` steht zur unabhängigen Nachprüfung. LR1110 und SX1262 aktivieren den Empfangsinterrupt vor dem regulären RX-Start und Duty-Cycle-Rearm. Der isolierte nRF-SPIM-Patch räumt nach Timeout NSS, Callback-Evidenz und SPI-Busbesitz auf. Native CAD-Probes nutzen die konservative Startobergrenze, eine Entscheidungsfrist ab Dispatch, einen vollständigen DIO-/IRQ-Abschluss und eine Sperre bis zur nachgewiesenen Wiederherstellung. Direkte native TX-Ablehnungen sind im begrenzten Diagnosepfad sichtbar. Die physische LoRa-TX-Sperre bleibt geschlossen. [ADR](docs/adr/0009-phase2-hardware-binding.md) · [Hardwareabnahmeplan](docs/phase2-zephyr/HARDWARE_REVIEW.md)
+Die Nacharbeit zu `ec07e217cae7e7e3c507587fbecd362af46d46b5` steht auf `codex/phase2-hardware-binding` zur unabhängigen Nachprüfung. Der LR1110 verlangt bestätigtes DIO1-Routing und eine geprüfte GPIO-Flanke für Dauer-RX, Duty-Cycle-RX und begrenztes Folge-RX. Fehler sperren den Kandidaten bis zur Wiederherstellung und erneuten Konfiguration. Der nRF-SPIM-Pfad kontrolliert treiber- und HAL-gesteuertes NSS unter Busbesitz und sperrt weitere Transfers bei fehlgeschlagener Deassertion. [ADR](docs/adr/0009-phase2-hardware-binding.md) · [Hardwareabnahmeplan](docs/phase2-zephyr/HARDWARE_REVIEW.md)
 
 | Prüfung | Ergebnis |
 | --- | --- |
-| Review-Reproduktionen | LR1110 RX, nRF-SPIM/NSS und CAD schlagen auf `83d5002` jeweils am erwarteten Assert an und bestehen auf der Korrektur. CAD ist bei 10.000 und 32.768 Ticks/s geprüft. |
+| Review-Reproduktionen | Die beiden permanenten Fälle schlagen auf `ec07e21` an den erwarteten Assertions fehl und bestehen auf der Korrektur. Die vorhandenen LR1110-, SPIM- und CAD-Vertragstests bestehen. |
 | ZephPacket-Host | Release 7/7 und ASan/UBSan 7/7 CTest mit `-Werror`. Separater Bibliotheksbuild bestanden. Kein CTest übersprungen. LeakSanitizer deaktiviert. |
 | Zephyr-Simulator | 21/21 je Lauf bei 10.000 Ticks/s in MeshCore-only und Dual, regulär und mit ASan/UBSan. Bei 32.768 Ticks/s zusätzlich 7/7 native CAD-Fälle. Für diesen Zusatzlauf sind 14 ältere Fälle abgewählt. |
 | MeshCore-Regression | 47 Manifeste ohne Fehler, 268/268 originale ZInkCore-Hostfälle, 270/270 mit RX-Replay sowie 12/12 gespeicherte 0A-Image-Hashes. |
-| Companion-Builds | 16/16 Varianten für M1, T1000-E, Heltec BLE und Heltec Wi-Fi, beide Profile und beide Ring-Modi. Linker-, Kontakt-, Kconfig- und Image-Vergleich dokumentiert. [Ressourcen](docs/RESOURCE_BUDGET.md#nachprüfung-des-nativen-kandidaten-gegen-83d5002) |
-| Gerätegrenze | Die RX-/CAD-only-Abnahme bleibt zurückgestellt. Es gab keinen Gerätezugriff, kein Flashen und keine HF-Aussendung. |
+| Companion-Builds | 16/16 Varianten für M1, T1000-E, Heltec BLE und Heltec Wi-Fi, beide Profile und beide Ring-Modi. [Ressourcen und ELF-Nachweise](docs/RESOURCE_BUDGET.md#nachprüfung-des-lr1110-kandidaten-gegen-ec07e21) |
+| Gerätegrenze | Die RX-/CAD-only-Abnahme bleibt zurückgestellt. Physischer LoRa-TX bleibt gesperrt. Es gab keinen Gerätezugriff, kein Flashen und keine HF-Aussendung. |
 
-`AGENTS.md` hält die nativen Zeit- und Zustandsverträge, die RX-Reihenfolge, den SPIM-Abschluss und die Diagnose direkter Ablehnungen fest. [Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-der-drei-nativen-reviewbefunde)
+`AGENTS.md` hält den Routingbeleg und die NSS-Besitzgrenze einschließlich Wiederherstellung als dauerhafte Regeln fest. [Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-ec07e21)
 
 ## Phase 2 – Nachprüfung der Offline-Adapter
 

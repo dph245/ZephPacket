@@ -292,3 +292,39 @@ done
 cd "$candidate"
 sha256sum -c "$repo/docs/phase2-zephyr/hardware-review-artifacts.sha256"
 ```
+
+### Nachprüfung von ec07e21
+
+Vergleichsrevision ist `ec07e217cae7e7e3c507587fbecd362af46d46b5`. Im West-Baum des Vergleichsstands wurden alle 32 Einträge in `hardware-review-artifacts.sha256` erfolgreich gegen die gespeicherten Images geprüft. Die Nacharbeit verwendet dieselben ZInkCore-, Zephyr- und Modul-Pins, dieselbe Toolchain und dieselben Buildvarianten wie oben. Beide neuen Host-Fixtures kompilieren unveränderte gepatchte Funktionsdefinitionen aus dem jeweiligen West-Baum. Modelliert werden Chipantworten, SPI- und GPIO-Fehler, der SPIM-Abschluss und die Busarbitrierung. Die sechs positiven Harness-Läufe bestanden zusätzlich mit `cc -g -fno-pie -no-pie -fsanitize=address,undefined` und denselben Sanitizer-Optionen wie CTest.
+
+```bash
+set -euo pipefail
+for spec in 'lr1110-routing ret == -EIO' 'spim-nss !bus.active_at_unlock'; do
+  read -r test assertion <<<"$spec"
+  result=0
+  python3 integration/zephyr/tests/test_pinned_native.py "$west_ec07e21" "$test"     >"$test-ec07e21.log" 2>&1 || result=$?
+  test "$result" -eq 1
+  grep -F "$assertion" "$test-ec07e21.log"
+  python3 integration/zephyr/tests/test_pinned_native.py "$candidate" "$test"
+done
+for spec in 'lr1110 10000' 'spim 10000' 'cad 10000' 'cad 32768'; do
+  read -r test ticks <<<"$spec"
+  python3 integration/zephyr/tests/test_pinned_native.py "$candidate" "$test" --ticks "$ticks"
+done
+```
+
+| Fall | Gezielter Fehler auf `ec07e21` | Positiver Lauf der Nacharbeit |
+| --- | --- | --- |
+| `lr1110-routing` | Die RX-Vorbereitung und der Start melden Erfolg, obwohl der LR1110-Routingschreibzugriff scheitert. | Dauer-RX, Duty-Cycle-RX, begrenztes Folge-RX und vollständiger RX-Wiedereintritt geben den Fehler zurück. Weitere Starts bleiben gesperrt. Standby, geprüfter IRQ-Abschluss und erfolgreiche Neukonfiguration erlauben wieder den ersten simulierten Empfangs-IRQ. |
+| `spim-nss` | Die SPI-Arbitrierung wird freigegeben, während HAL-NSS aktiv ist. | Die GPIO- und Controllerpfade prüfen beide Besitzmodelle. Getestet sind Timeout ohne Callback, ausstehendes END und verspätete Softwarezustellung, Callback unmittelbar vor Abort, GPIO-Fehler bei Assert und Deassert, konkurrierende Zugriffe, nachfolgendes SetStandby, HAL-Wakeup und beide HOLD-Konfigurationen. |
+
+Für die vollständige Wiederholung gelten die Befehle unter [Native SPI-/DIO-Kandidaten reproduzieren](#native-spi-dio-kandidaten-reproduzieren). Verwendet wurden 16 Pristine-Companion-Builds im frischen West-Baum. Der Hostlauf verwendete GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1 und `-Werror`. Release und ASan/UBSan bestanden mit je 7/7. Der separate Bibliotheksbuild bestand. LeakSanitizer war deaktiviert. Die vier `native_sim/native/64`-Läufe bei 10.000 Ticks/s bestanden mit je 21/21. Der Zusatzlauf bei 32.768 Ticks/s bestand mit 7/7 CAD-Prüfungen bei 14 abgewählten älteren Fällen. Der ZInkCore-Pin bestand 47 Manifeste, 268/268 originale Hostfälle und 270/270 mit RX-Replay. Alle 12 gespeicherten 0A-Image-Hashes wurden geprüft.
+
+Die 16 App-Linkerberichte und aufgelösten Konfigurationen werden gegen dieselben Profile und Ringmodi von `ec07e21` verglichen. Die ELF-Auszüge dokumentieren die TX-Abweisung in den gelinkten Einstiegspunkten. Die Image-Hashes des neuen Stands lassen sich aus dessen West-Baum prüfen.
+
+```bash
+(cd "$west_ec07e21" && sha256sum -c "$repo/docs/phase2-zephyr/hardware-review-artifacts.sha256")
+(cd "$candidate" && sha256sum -c "$repo/docs/phase2-zephyr/hardware-lr1110-artifacts.sha256")
+```
+
+Die Geräteabnahme bleibt zurückgestellt. Es gab keinen Gerätetest, Flashvorgang oder HF-Test.

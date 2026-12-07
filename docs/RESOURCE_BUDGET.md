@@ -203,3 +203,28 @@ Die Angaben sind belegte Bytes aus den App-Linkerberichten. Das Delta in Klammer
 | heltec-wifi | dual | an | 879.572 (+16) | 336.800 (+16) | 72.080 (+0) |
 
 Die aufgelöste App-Kconfig ist für alle 16 Paare nach Normalisierung der West-Pfade identisch. MCUboot ist in allen acht Heltec-Paaren bytegleich zu `83d5002`. Der Diagnose-FIFO speichert weiterhin 16 Datensätze mit 640 B Nutzspeicher und separatem Verlustzähler. Die Symbolauszüge belegen die native TX-Abweisung in den tatsächlich gelinkten App-Einstiegen. [Linker- und ELF-Auszüge](phase2-zephyr/hardware-review-link-evidence.txt) · [32 Image-Hashes](phase2-zephyr/hardware-review-artifacts.sha256)
+
+## Nachprüfung des LR1110-Kandidaten gegen ec07e21
+
+App-Linkerbelegung in Byte. Die Klammern zeigen das Delta gegen dasselbe Profil mit demselben Ringmodus auf `ec07e217cae7e7e3c507587fbecd362af46d46b5`. Für Heltec steht RAM für `dram0_0_seg` und IRAM für `iram0_0_seg`.
+
+| Ziel | Profil | Ring | Flash (Delta) | RAM (Delta) | IRAM (Delta) |
+| --- | --- | --- | ---: | ---: | ---: |
+| m1 | meshcore | aus | 508.792 (+392) | 229.024 (+0) | – |
+| m1 | meshcore | an | 508.968 (+392) | 229.664 (+0) | – |
+| m1 | dual | aus | 508.824 (+392) | 229.024 (+0) | – |
+| m1 | dual | an | 509.000 (+392) | 229.664 (+0) | – |
+| t1000 | meshcore | aus | 391.280 (+464) | 220.832 (+0) | – |
+| t1000 | meshcore | an | 391.456 (+464) | 221.472 (+0) | – |
+| t1000 | dual | aus | 391.312 (+464) | 220.832 (+0) | – |
+| t1000 | dual | an | 391.488 (+464) | 221.472 (+0) | – |
+| heltec-ble | meshcore | aus | 654.276 (+0) | 294.912 (+0) | 90.672 (+0) |
+| heltec-ble | meshcore | an | 654.276 (+0) | 295.560 (+0) | 90.672 (+0) |
+| heltec-ble | dual | aus | 654.276 (+0) | 294.912 (+0) | 90.672 (+0) |
+| heltec-ble | dual | an | 654.276 (+0) | 295.560 (+0) | 90.672 (+0) |
+| heltec-wifi | meshcore | aus | 879.572 (+0) | 336.152 (+0) | 72.080 (+0) |
+| heltec-wifi | meshcore | an | 879.572 (+0) | 336.800 (+0) | 72.080 (+0) |
+| heltec-wifi | dual | aus | 879.572 (+0) | 336.152 (+0) | 72.080 (+0) |
+| heltec-wifi | dual | an | 879.572 (+0) | 336.800 (+0) | 72.080 (+0) |
+
+Alle 16 aufgelösten App-Konfigurationen sind nach Normalisierung der West-Pfade identisch. Kontaktlimits und Transportprofile sind damit unverändert. Die acht Heltec-MCUboot-Images sind bytegleich zum Vergleichsstand. Die Linkerberichte zeigen keinen zusätzlichen statischen RAM-Verbrauch. Die ELF-Auszüge dokumentieren die TX-Abweisung in den gelinkten App-Einstiegen und beim T1000-E zusätzlich im LR1110-HAL. Die 32 neuen Image-Hashes wurden nach dem Build geprüft. [Linker-, Kconfig- und ELF-Auszüge](phase2-zephyr/hardware-lr1110-link-evidence.txt) · [SHA-256-Manifest](phase2-zephyr/hardware-lr1110-artifacts.sha256)

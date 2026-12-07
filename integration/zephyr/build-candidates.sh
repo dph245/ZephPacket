@@ -38,6 +38,8 @@ fi
 mkdir -p zephcore/patches/zephyr-new/include/zephyr/zephpacket
 cad_header=zephcore/patches/zephyr-new/include/zephyr/zephpacket/cad.h
 cmp -s "$integration/hardware/cad.h" "$cad_header" || cp "$integration/hardware/cad.h" "$cad_header"
+spim_header=zephcore/patches/zephyr-new/include/zephyr/zephpacket/spim_nss.h
+cmp -s "$integration/hardware/spim_nss.h" "$spim_header" || cp "$integration/hardware/spim_nss.h" "$spim_header"
 hw_patch=zephcore/patches/zephyr/9999-zephpacket-zz-hardware.patch
 if [[ -f "$hw_patch" ]]; then
   cmp "$integration/hardware/zephyr.patch" "$hw_patch"

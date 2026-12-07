@@ -1,6 +1,6 @@
 # Phase 2 – Review der SPI-/DIO-Anbindung
 
-Freigegebene Ausgangsbasis ist `phase2-adapter-offline-reviewed` auf `c3486de99c2917525dbd7e80424264326db13f98`. Die Korrektur der drei Befunde zu `83d5002` liegt auf `codex/phase2-hardware-binding` zur unabhängigen Nachprüfung. Die RX-/CAD-only-Geräteabnahme bleibt zurückgestellt. [Entscheidung und technische Grenzen](../adr/0009-phase2-hardware-binding.md)
+Freigegebene Ausgangsbasis ist `phase2-adapter-offline-reviewed` auf `c3486de99c2917525dbd7e80424264326db13f98`. Die Nacharbeit zu `ec07e21` prüft das LR1110-DIO1-Routing und hält den SPI-Bus bis zur geprüften NSS-Deassertion oder Sperre weiterer Transfers unter Kontrolle. Sie liegt auf `codex/phase2-hardware-binding` zur unabhängigen Nachprüfung. Physischer TX bleibt gesperrt. Die RX-/CAD-only-Geräteabnahme bleibt zurückgestellt. [Entscheidung und technische Grenzen](../adr/0009-phase2-hardware-binding.md)
 
 ## Diagnose
 

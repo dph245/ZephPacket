@@ -1,64 +1,238 @@
 --- a/drivers/spi/spi_nrfx_spim.c
 +++ b/drivers/spi/spi_nrfx_spim.c
-@@ -15,6 +15,7 @@
+@@ -11,10 +11,15 @@
+ LOG_MODULE_DECLARE(spi_nrfx_spim);
+ 
+ #include "spi_context.h"
++#include <zephyr/zephpacket/spim_nss.h>
+ 
  struct driver_data {
  	struct spi_nrfx_common_data common;
  	struct spi_context ctx;
 +	bool transfer_active;
++	bool retained;
++	const struct gpio_dt_spec *manual_nss;
++	struct gpio_dt_spec blocked_nss;
  #if CONFIG_MULTITHREADING
  	struct k_sem wake_sem;
  #else
-@@ -31,6 +32,7 @@
+@@ -26,18 +31,76 @@
+ 	struct spi_nrfx_common_config common;
+ };
+ 
++/* A GPIO error leaves the controller quarantined. The arbitration lock may
++ * admit cleanup, but no client can configure or clock the bus until it succeeds. */
++static int spim_deselect(const struct device *dev, const struct spi_config *spi_cfg,
++			  const struct gpio_dt_spec *manual_nss)
++{
++	struct driver_data *data = dev->data;
++	int ret = 0;
++
++	if (spi_cfg != NULL) {
++		ret = spi_nrfx_spim_common_cs_clear(dev, spi_cfg);
++		if (ret < 0) {
++			data->blocked_nss = spi_cfg->cs.gpio;
++		}
++	}
++	if (manual_nss != NULL) {
++		ret = gpio_pin_set_dt(manual_nss, 0);
++		if (ret < 0) {
++			data->blocked_nss = *manual_nss;
++		}
++	}
++	return ret;
++}
++
++static int spim_restore_nss(struct driver_data *data)
++{
++	if (data->blocked_nss.port == NULL) {
++		return 0;
++	}
++
++	int ret = gpio_pin_set_dt(&data->blocked_nss, 0);
++
++	if (ret == 0) {
++		data->blocked_nss.port = NULL;
++	}
++	return ret;
++}
++
+ static void transfer_end(const struct device *dev, int ret)
+ {
  	struct driver_data *dev_data = dev->data;
  	const struct spi_config *spi_cfg = dev_data->ctx.config;
  
+-	if (ret || (spi_cfg->operation & SPI_HOLD_ON_CS) == 0) {
+-		spi_nrfx_spim_common_cs_clear(dev, spi_cfg);
++	const uint16_t hold = SPI_HOLD_ON_CS | SPI_LOCK_ON;
++
 +	dev_data->transfer_active = false;
- 	if (ret || (spi_cfg->operation & SPI_HOLD_ON_CS) == 0) {
- 		spi_nrfx_spim_common_cs_clear(dev, spi_cfg);
++	/* HOLD is best-effort. A selected slave can only outlive the transfer
++	 * while LOCK_ON prevents another client from driving the bus. */
++	if (ret || (spi_cfg->operation & hold) != hold) {
++		int deselected = spim_deselect(dev, spi_cfg, dev_data->manual_nss);
++
++		if (ret == 0) {
++			ret = deselected;
++		}
  	}
-@@ -92,6 +94,10 @@
- static void spim_evt_handler(const struct device *dev, int ret)
+ 
+ 	pm_device_runtime_put(dev);
+ 
++#ifdef CONFIG_SPI_ASYNC
++	bool async_locked = dev_data->ctx.asynchronous && (spi_cfg->operation & SPI_LOCK_ON);
++#endif
+ 	spi_context_complete(&dev_data->ctx, dev, ret);
++#ifdef CONFIG_SPI_ASYNC
++	if (async_locked) {
++		if (ret < 0) {
++			spi_context_unlock_bus(&dev_data->ctx);
++		} else {
++			dev_data->retained = true;
++		}
++	}
++#endif
+ }
+ 
+ static void transfer_start(const struct device *dev)
+@@ -93,6 +156,10 @@
  {
  	struct driver_data *dev_data = dev->data;
-+
+ 
 +	if (!dev_data->transfer_active) {
 +		return;
 +	}
- 
++
  	if (ret < 0) {
  		transfer_end(dev, ret);
-@@ -158,21 +164,39 @@
- #endif
- 
- 	spi_nrfx_spim_common_cs_set(dev, spi_cfg);
-+	dev_data->transfer_active = true;
+ 		return;
+@@ -101,6 +168,155 @@
+ 	spi_context_update_tx(&dev_data->ctx, 1, (size_t)ret);
+ 	spi_context_update_rx(&dev_data->ctx, 1, (size_t)ret);
  	transfer_start(dev);
- 
- 	ret = spi_context_wait_for_completion(&dev_data->ctx);
--	if (ret == 0) {
--		if (spi_cfg->operation & SPI_LOCK_ON) {
--			goto exit;
--		} else {
--			goto release_exit;
++}
++
++static int transceive_with_nss(const struct device *dev,
++		      const struct spi_config *spi_cfg,
++		      const struct spi_buf_set *tx_bufs,
++		      const struct spi_buf_set *rx_bufs,
++		      bool asynchronous,
++		      spi_callback_t cb,
++		      void *userdata,
++		      const struct gpio_dt_spec *manual_nss)
++{
++	struct driver_data *dev_data = dev->data;
++	int ret;
++
++	/* SPI_LOCK_ON reuse is allowed only after the previous call returned.
++	 * Lock acquisition never bypasses an in-flight call with the same config. */
++	unsigned int key = irq_lock();
++#ifdef CONFIG_MULTITHREADING
++	bool reuse = dev_data->retained && dev_data->ctx.owner == spi_cfg;
++#else
++	bool reuse = dev_data->retained && dev_data->ctx.config == spi_cfg;
++#endif
++	if (reuse) {
++		dev_data->retained = false;
++	}
++	irq_unlock(key);
++	if (reuse) {
++		ret = spi_context_lock_timeout(&dev_data->ctx, asynchronous, cb, userdata,
++					       spi_cfg, K_NO_WAIT);
++	} else {
++		ret = spi_context_lock_fresh_timeout(&dev_data->ctx, asynchronous, cb, userdata,
++						     spi_cfg, K_MSEC(250));
++	}
++	if (ret < 0) {
++		return ret;
++	}
++
++	ret = spim_restore_nss(dev_data);
++	if (ret < 0) {
++		goto unlock_bus;
++	}
++
++	if (manual_nss != NULL && tx_bufs == NULL && rx_bufs == NULL) {
++		ret = gpio_pin_set_dt(manual_nss, 1);
++		if (ret == 0) {
++			k_busy_wait(10);
++		}
++		int deselected = spim_deselect(dev, NULL, manual_nss);
++
++		if (ret == 0) {
++			ret = deselected;
++		}
++		goto unlock_bus;
++	}
++
++	spi_context_buffers_setup(&dev_data->ctx, tx_bufs, rx_bufs, 1);
++	if (!spi_context_tx_buf_on(&dev_data->ctx) &&
++	    !spi_context_rx_buf_on(&dev_data->ctx)) {
++		ret = -EINVAL;
++		goto release_exit;
++	}
++
++	ret = pm_device_runtime_get(dev);
++	if (ret) {
++		goto release_exit;
++	}
++
++	ret = spi_nrfx_spim_common_configure(dev, spi_cfg);
++	if (ret) {
++		goto put_release_exit;
++	}
++
++	dev_data->ctx.config = spi_cfg;
++
++#if CONFIG_MULTITHREADING
++	k_sem_reset(&dev_data->wake_sem);
++#else
++	dev_data->wake_flag = false;
++#endif
++
++	spi_nrfx_spim_common_wake_start(dev, spim_wake_handler);
++
++#if CONFIG_MULTITHREADING
++	if (k_sem_take(&dev_data->wake_sem, K_MSEC(250)) < 0) {
++		ret = -ETIMEDOUT;
++		goto put_release_exit;
++	}
++#else
++	while (dev_data->wake_flag == false) {
++	}
++#endif
++
++	ret = spi_nrfx_spim_common_cs_set(dev, spi_cfg);
++	if (ret == 0 && manual_nss != NULL) {
++		ret = gpio_pin_set_dt(manual_nss, 1);
++	}
++	if (ret < 0) {
++		spim_deselect(dev, spi_cfg, manual_nss);
++		pm_device_runtime_put(dev);
++		goto unlock_bus;
++	}
++
++	dev_data->manual_nss = manual_nss;
++	dev_data->transfer_active = true;
++	transfer_start(dev);
++
++	if (asynchronous) {
++		return 0; /* The completion callback owns cleanup and release. */
++	}
++	ret = spi_context_wait_for_completion(&dev_data->ctx);
 +	if (ret == -ETIMEDOUT) {
 +		/* The SPIM and its interrupt run on the same core on the pinned
 +		 * nRF targets. Keep the SPI context owned until abort, CS and
 +		 * any late completion have been retired. */
-+		unsigned int key = irq_lock();
++		key = irq_lock();
 +		bool abort = dev_data->transfer_active;
 +
 +		if (abort) {
 +			dev_data->transfer_active = false;
 +			spi_nrfx_spim_common_transfer_stop(dev);
- 		}
--	}
--
--	if (ret == -ETIMEDOUT) {
--		spi_nrfx_spim_common_transfer_stop(dev);
--		spi_context_wait_for_completion(&dev_data->ctx);
--	}
++		}
 +		if (abort || (spi_cfg->operation & SPI_HOLD_ON_CS)) {
-+			spi_nrfx_spim_common_cs_clear(dev, spi_cfg);
++			spim_deselect(dev, spi_cfg, manual_nss);
 +		}
 +		spi_context_clear_completion(&dev_data->ctx);
 +		irq_unlock(key);
@@ -66,21 +240,213 @@
 +			pm_device_runtime_put(dev);
 +		}
 +
-+		/* A timed-out transfer never retains ownership, even with LOCK_ON. */
-+		spi_context_unlock_unconditionally(&dev_data->ctx);
-+		goto exit;
++		goto unlock_bus;
 +	}
 +	if (ret == 0 && (spi_cfg->operation & SPI_LOCK_ON)) {
-+		goto exit;
++		dev_data->retained = true;
++		return ret;
 +	}
-+	/* Completion has already released the PM reference, including errors. */
-+	goto release_exit;
++	/* Completion has already released the PM reference and handled CS. */
++	goto unlock_bus;
++
++put_release_exit:
++	pm_device_runtime_put(dev);
++
++release_exit:
++	if (reuse && ret < 0 && dev_data->blocked_nss.port == NULL) {
++		spim_deselect(dev, spi_cfg, manual_nss);
++	}
++unlock_bus:
++	spi_context_unlock_bus(&dev_data->ctx);
++	return ret;
+ }
  
- put_release_exit:
- 	pm_device_runtime_put(dev);
+ static int transceive(const struct device *dev,
+@@ -111,77 +327,8 @@
+ 		      spi_callback_t cb,
+ 		      void *userdata)
+ {
+-	struct driver_data *dev_data = dev->data;
+-	int ret;
+-
+-	ret = spi_context_lock_timeout(&dev_data->ctx, asynchronous, cb, userdata,
+-				       spi_cfg, K_MSEC(250));
+-	if (ret < 0) {
+-		return ret;
+-	}
+-
+-	spi_context_buffers_setup(&dev_data->ctx, tx_bufs, rx_bufs, 1);
+-	if (!spi_context_tx_buf_on(&dev_data->ctx) &&
+-	    !spi_context_rx_buf_on(&dev_data->ctx)) {
+-		ret = -EINVAL;
+-		goto release_exit;
+-	}
+-
+-	ret = pm_device_runtime_get(dev);
+-	if (ret) {
+-		goto release_exit;
+-	}
+-
+-	ret = spi_nrfx_spim_common_configure(dev, spi_cfg);
+-	if (ret) {
+-		goto put_release_exit;
+-	}
+-
+-	dev_data->ctx.config = spi_cfg;
+-
+-#if CONFIG_MULTITHREADING
+-	k_sem_reset(&dev_data->wake_sem);
+-#else
+-	dev_data->wake_flag = false;
+-#endif
+-
+-	spi_nrfx_spim_common_wake_start(dev, spim_wake_handler);
+-
+-#if CONFIG_MULTITHREADING
+-	if (k_sem_take(&dev_data->wake_sem, K_MSEC(250)) < 0) {
+-		ret = -ETIMEDOUT;
+-		goto put_release_exit;
+-	}
+-#else
+-	while (dev_data->wake_flag == false) {
+-	}
+-#endif
+-
+-	spi_nrfx_spim_common_cs_set(dev, spi_cfg);
+-	transfer_start(dev);
+-
+-	ret = spi_context_wait_for_completion(&dev_data->ctx);
+-	if (ret == 0) {
+-		if (spi_cfg->operation & SPI_LOCK_ON) {
+-			goto exit;
+-		} else {
+-			goto release_exit;
+-		}
+-	}
+-
+-	if (ret == -ETIMEDOUT) {
+-		spi_nrfx_spim_common_transfer_stop(dev);
+-		spi_context_wait_for_completion(&dev_data->ctx);
+-	}
+-
+-put_release_exit:
+-	pm_device_runtime_put(dev);
+-
+-release_exit:
+-	spi_context_release(&dev_data->ctx, ret);
+-
+-exit:
+-	return ret;
++	return transceive_with_nss(dev, spi_cfg, tx_bufs, rx_bufs, asynchronous, cb, userdata,
++				   NULL);
+ }
+ 
+ static int driver_api_transceive(const struct device *dev,
+@@ -204,17 +351,36 @@
+ }
+ #endif
+ 
+-static int driver_api_release(const struct device *dev,
+-			      const struct spi_config *spi_cfg)
+-{
+-	struct driver_data *dev_data = dev->data;
+-
+-	if (!spi_context_configured(&dev_data->ctx, spi_cfg)) {
++int zp_nrfx_spim_manual_nss(const struct device *dev, const struct spi_config *spi_cfg,
++			   const struct gpio_dt_spec *nss,
++			   const struct spi_buf_set *tx, const struct spi_buf_set *rx)
++{
++	if (DEVICE_API_GET(spi, dev)->transceive != driver_api_transceive) {
++		return -ENOTSUP;
++	}
++	if (nss == NULL || spi_cfg->cs.cs_is_gpio ||
++	    (spi_cfg->operation & (SPI_LOCK_ON | SPI_HOLD_ON_CS))) {
++		return -EINVAL;
++	}
++	return transceive_with_nss(dev, spi_cfg, tx, rx, false, NULL, NULL, nss);
++}
++
++static int driver_api_release(const struct device *dev, const struct spi_config *spi_cfg)
++{
++	struct driver_data *dev_data = dev->data;
++	unsigned int key = irq_lock();
++
++	if (!dev_data->retained || !spi_context_configured(&dev_data->ctx, spi_cfg)) {
++		irq_unlock(key);
+ 		return -EPERM;
+ 	}
+-
+-	spi_context_unlock_unconditionally(&dev_data->ctx);
+-	return 0;
++	dev_data->retained = false;
++	irq_unlock(key);
++
++	int ret = spim_deselect(dev, spi_cfg, NULL);
++
++	spi_context_unlock_bus(&dev_data->ctx);
++	return ret;
+ }
+ 
+ static DEVICE_API(spi, driver_api) = {
 --- a/drivers/spi/spi_nrfx_spim_common.c
 +++ b/drivers/spi/spi_nrfx_spim_common.c
-@@ -454,7 +454,15 @@
+@@ -45,7 +45,7 @@
+ }
+ #endif
+ 
+-void spi_nrfx_spim_common_cs_set(const struct device *dev, const struct spi_config *spi_cfg)
++int spi_nrfx_spim_common_cs_set(const struct device *dev, const struct spi_config *spi_cfg)
+ {
+ 	struct spi_nrfx_common_data *dev_data = dev->data;
+ 	NRF_SPIM_Type *spim_reg = dev_data->spim.p_reg;
+@@ -57,19 +57,25 @@
+ 	nrfy_spim_enable(spim_reg);
+ 
+ 	if (spi_cfg->cs.cs_is_gpio) {
+-		gpio_pin_set_dt(&spi_cfg->cs.gpio, 1);
++		int ret = gpio_pin_set_dt(&spi_cfg->cs.gpio, 1);
++
++		if (ret < 0) {
++			return ret;
++		}
+ 	}
+ 
+ 	/* Wait only if we control the CS pin */
+ 	if (spi_cfg->cs.cs_is_gpio || NRF_SPIM_IS_320MHZ_SPIM(spim_reg)) {
+ 		k_busy_wait(spi_cfg->cs.delay);
+ 	}
+-}
+-
+-void spi_nrfx_spim_common_cs_clear(const struct device *dev, const struct spi_config *spi_cfg)
++	return 0;
++}
++
++int spi_nrfx_spim_common_cs_clear(const struct device *dev, const struct spi_config *spi_cfg)
+ {
+ 	struct spi_nrfx_common_data *dev_data = dev->data;
+ 	NRF_SPIM_Type *spim_reg = dev_data->spim.p_reg;
++	int ret = 0;
+ 
+ 	/* Wait only if we control the CS pin */
+ 	if (spi_cfg->cs.cs_is_gpio || NRF_SPIM_IS_320MHZ_SPIM(spim_reg)) {
+@@ -77,7 +83,7 @@
+ 	}
+ 
+ 	if (spi_cfg->cs.cs_is_gpio) {
+-		gpio_pin_set_dt(&spi_cfg->cs.gpio, 0);
++		ret = gpio_pin_set_dt(&spi_cfg->cs.gpio, 0);
+ 	}
+ 
+ 	/*
+@@ -85,6 +91,7 @@
+ 	 * controlled by the SPIM peripheral.
+ 	 */
+ 	nrfy_spim_disable(spim_reg);
++	return ret;
+ }
+ 
+ static void spi_config_copy(struct spi_config *des, const struct spi_config *src)
+@@ -454,7 +461,15 @@
  	struct spi_nrfx_common_data *dev_data = dev->data;
  	nrfx_spim_t *spim = &dev_data->spim;
  
@@ -96,3 +462,96 @@
  }
  
  static void init_sck_pin(const struct device *dev, uint16_t operation)
+--- a/drivers/spi/spi_context.h
++++ b/drivers/spi/spi_context.h
+@@ -135,14 +135,15 @@
+  * May block (and so must not be called from ISR) unless the lock is already
+  * held via SPI_LOCK_ON.
+  */
+-static inline int spi_context_lock_timeout(struct spi_context *ctx,
++static inline int spi_context_lock_internal(struct spi_context *ctx,
+ 				    bool asynchronous,
+ 				    spi_callback_t callback,
+ 				    void *callback_data,
+-				    const struct spi_config *spi_cfg, k_timeout_t timeout)
++				    const struct spi_config *spi_cfg, k_timeout_t timeout,
++				    bool reuse)
+ {
+ #ifdef CONFIG_MULTITHREADING
+-	bool already_locked = (spi_cfg->operation & SPI_LOCK_ON) &&
++	bool already_locked = reuse && (spi_cfg->operation & SPI_LOCK_ON) &&
+ 			      (k_sem_count_get(&ctx->lock) == 0) &&
+ 			      (ctx->owner == spi_cfg);
+ 
+@@ -165,6 +166,26 @@
+ #endif /* CONFIG_SPI_ASYNC */
+ 	return 0;
+ }
++static inline int spi_context_lock_timeout(struct spi_context *ctx,
++				    bool asynchronous,
++				    spi_callback_t callback,
++				    void *callback_data,
++				    const struct spi_config *spi_cfg, k_timeout_t timeout)
++{
++	return spi_context_lock_internal(ctx, asynchronous, callback, callback_data, spi_cfg,
++					 timeout, true);
++}
++
++static inline int spi_context_lock_fresh_timeout(struct spi_context *ctx,
++				    bool asynchronous,
++				    spi_callback_t callback,
++				    void *callback_data,
++				    const struct spi_config *spi_cfg, k_timeout_t timeout)
++{
++	return spi_context_lock_internal(ctx, asynchronous, callback, callback_data, spi_cfg,
++					 timeout, false);
++}
++
+ static inline void spi_context_lock(struct spi_context *ctx,
+ 				    bool asynchronous,
+ 				    spi_callback_t callback,
+@@ -464,21 +485,22 @@
+ }
+ #endif /* DT_SPI_CTX_HAS_NO_CS_GPIOS */
+ 
+-/* Forcefully releases the spi context and removes the owner, allowing taking the lock
+- * with spi_context_lock without the previous owner releasing the lock.
+- * This is usually used to aid in implementation of the spi_release driver API.
+- */
+-static inline void spi_context_unlock_unconditionally(struct spi_context *ctx __maybe_unused)
+-{
+-	/* Forcing CS to go to inactive status */
+-	_spi_context_cs_control(ctx, false, true);
+-
++/* Release only the arbitration lock after driver-controlled CS cleanup. */
++static inline void spi_context_unlock_bus(struct spi_context *ctx __maybe_unused)
++{
+ #ifdef CONFIG_MULTITHREADING
+ 	if (!k_sem_count_get(&ctx->lock)) {
+ 		ctx->owner = NULL;
+ 		k_sem_give(&ctx->lock);
+ 	}
+ #endif /* CONFIG_MULTITHREADING */
++}
++
++/* Force CS inactive and release the context. */
++static inline void spi_context_unlock_unconditionally(struct spi_context *ctx __maybe_unused)
++{
++	_spi_context_cs_control(ctx, false, true);
++	spi_context_unlock_bus(ctx);
+ }
+ 
+ /*
+--- a/drivers/spi/spi_nrfx_spim_common.h
++++ b/drivers/spi/spi_nrfx_spim_common.h
+@@ -88,8 +88,8 @@
+ void spi_nrfx_spim_common_wake_start(const struct device *dev,
+ 				     spi_nrfx_data_common_wake_handler handler);
+ 
+-void spi_nrfx_spim_common_cs_set(const struct device *dev, const struct spi_config *spi_cfg);
+-void spi_nrfx_spim_common_cs_clear(const struct device *dev, const struct spi_config *spi_cfg);
++int spi_nrfx_spim_common_cs_set(const struct device *dev, const struct spi_config *spi_cfg);
++int spi_nrfx_spim_common_cs_clear(const struct device *dev, const struct spi_config *spi_cfg);
+ 
+ void spi_nrfx_spim_common_transfer_start(const struct device *dev,
+ 					 const uint8_t *tx_buf,

@@ -10,7 +10,7 @@ import tempfile
 
 def definition(source, name, optional=False):
     """Preserve the complete definition and fail on an unexpected source shape."""
-    pattern = rf"^(?:static )?(?:[a-z_]+ )?{name}\b[^;{{]*\{{.*?^\}}"
+    pattern = rf"^(?:static )?(?:inline )?(?:[a-z_][a-z0-9_]* )?{name}\b[^;{{]*\{{.*?^\}}"
     match = re.search(pattern, source, re.MULTILINE | re.DOTALL)
     if match is None:
         if optional:
@@ -27,31 +27,53 @@ def unit(path, names):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("west", type=Path, help="Patched, built scratch West tree")
-    parser.add_argument("case", choices=["lr1110", "spim", "cad"])
+    parser.add_argument("case", choices=["lr1110", "lr1110-routing", "spim", "spim-nss", "cad"])
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument("--ticks", type=int, choices=[10000, 32768], default=10000)
     args = parser.parse_args()
     fixture_dir = Path(__file__).parent / "pinned"
-    fixture = (fixture_dir / f"{args.case}.c").read_text()
+    fixture_name = args.case.split("-")[0]
+    fixture = (fixture_dir / f"{fixture_name}.c").read_text()
+    if args.case == "lr1110-routing":
+        fixture = "#define ROUTING_CASE\n" + fixture
+    elif args.case == "spim-nss":
+        fixture = "#define NSS_CASE\n" + fixture
     radio = args.repo / "integration/zephyr/hardware"
     zephyr = args.west / "zephyr"
 
-    if args.case == "lr1110":
+    if fixture_name == "lr1110":
         source = unit(zephyr / "drivers/lora/lr11xx/lr11xx_lora.c", [
-            "lr11xx_stop", "lr11xx_zc_irq_clear", "lr11xx_candidate_disarm?",
+            "lr11xx_status", "lr11xx_block_rx?", "lr11xx_route_dio1?", "lr11xx_apply_modem_config",
+            "lr11xx_rx_prepare", "lr11xx_stop", "lr11xx_zc_irq_clear", "lr11xx_candidate_disarm?",
             "lr11xx_candidate_fence", "lr11xx_candidate_read_irq?",
             "lr11xx_candidate_verify_standby?", "lr11xx_rx_enter_standby",
             "lr11xx_rx_irq_arm?", "lr11xx_rx_start", "lr11xx_rx_duty_cycle_start",
             "lr11xx_zc_cad_rx_arm",
         ])
         source = unit(radio / "cad.c", ["zp_hw_dio_arm?"]) + source
-    elif args.case == "spim":
+        if args.case == "lr1110-routing":
+            source += unit(zephyr / "drivers/lora/lr11xx/lr11xx_lora.c", ["lr11xx_apply_config"])
+            source += unit(radio / "cad.c", ["zp_hw_cad_recover"])
+            source += unit(zephyr / "drivers/lora/native/common/lora_radio.c",
+                           ["lora_radio_configure"])
+    elif fixture_name == "spim":
         source = unit(zephyr / "drivers/spi/spi_nrfx_spim_common.c",
-                      ["spi_nrfx_spim_common_transfer_stop"])
+                      ["spi_nrfx_spim_common_cs_set", "spi_nrfx_spim_common_cs_clear",
+                       "spi_nrfx_spim_common_transfer_stop"])
         source += unit(zephyr / "drivers/spi/spi_nrfx_spim.c", [
-            "struct driver_data", "transfer_end", "transfer_start", "spim_wake_handler",
-            "spim_evt_handler", "transceive",
+            "struct driver_data", "spim_deselect?", "spim_restore_nss?", "transfer_end",
+            "transfer_start", "spim_wake_handler", "spim_evt_handler", "transceive_with_nss?",
+            "transceive", "driver_api_transceive", "zp_nrfx_spim_manual_nss?",
+            "driver_api_release",
         ])
+        if args.case == "spim-nss":
+            hal = zephyr / "drivers/lora/lr11xx/lr11xx_hal_zephyr.c"
+            source += "".join(re.findall(r"^#define LR11XX_(?:STAT1|CMD_STATUS|READ_ATTEMPTS).*\n",
+                                         hal.read_text(), re.MULTILINE))
+            source += unit(hal, [
+                "check_device_ready", "lr11xx_spi_transfer?", "lr11xx_hal_write",
+                "lr11xx_hal_read", "lr11xx_hal_direct_read", "lr11xx_hal_abort_blocking_cmd",
+            ])
     else:
         header = (radio / "cad.h").read_text()
         source = re.sub(r"^#include .*\n", "", header, flags=re.MULTILINE)
