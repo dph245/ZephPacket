@@ -10,6 +10,8 @@ Die Tabelle ist das Zielbild. Ein Häkchen in der späteren Kompatibilitätsmatr
 | Administration | Eigener autorisierter Endpunkt | Eigener autorisierter Endpunkt | Eigener Port oder feste Service-Zuordnung |
 | Passives Monitoring | Optional | Optional | Optional |
 
+Für Heltec V3 sind getrennte Dual-Companion-Builds mit BLE bzw. Wi-Fi primär. Jeder Haupttransport bietet MeshCore Companion und gleichzeitig den ausgewählten AX.25-Hostdienst. USB/Serial ist ein eigenständiges, hardwareabhängiges Zusatzangebot. Der ungenutzte drahtlose Stack wird zur Compilezeit ausgeschlossen. Die kombinierte BLE-/Wi-Fi-Variante ist ein optionaler Zusatz ohne verpflichtende Abnahme. [Heltec-Buildmatrix](RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+
 Jeder Adapter verwaltet die Transportverbindung, Stückelung, Wiederzusammensetzen bei Bedarf, Lese- und Schreibpuffer, Backpressure und Shutdown. Das logische Protokoll entscheidet über seine Framegrenze. Ein TCP-Read, eine GATT-Schreiboperation oder eine USB-Übertragung kann einen Teilframe oder mehrere Frames enthalten. Parserzustand ist pro Verbindung isoliert. Beim erneuten Verbindungsaufbau werden unvollständiges Framing und offene Anfragen definiert verworfen. Keine automatische Protokollwahl anhand des Bytestroms.
 
 ## Exklusiver AX.25-L2-Eigentümer

@@ -1,6 +1,6 @@
 # Lizenzierung, Spezifikationen und Herkunft
 
-Eigenständige ZephPacket-Komponenten sollen unter MIT veröffentlicht werden. Der Lizenztext und SPDX-Kennzeichnungen für neue Dateien werden mit den ersten tatsächlichen Quellbeiträgen festgelegt. Die geplante Produktkennzeichnung ersetzt keine Rechteprüfung für die zusammengebaute Firmware. Für übernommene Komponenten gelten deren eigene Lizenzen und Notices.
+Der eigenständige AX.25-Codec, seine nativen Tests und die Builddefinition aus 1A stehen unter [MIT](../LICENSE) und sind mit SPDX gekennzeichnet. Die geplante Produktkennzeichnung ersetzt keine Rechteprüfung für die zusammengebaute Firmware. Für übernommene Komponenten gelten deren eigene Lizenzen und Notices.
 
 | Bestandteil | Herkunft und Behandlung |
 | --- | --- |
@@ -12,7 +12,7 @@ Eigenständige ZephPacket-Komponenten sollen unter MIT veröffentlicht werden. D
 
 ## Spezifikations- und Herkunftsmatrix
 
-Die Matrix ist der Start des Herkunftsnachweises. **Alle geplanten Implementierungen und Vektoren stehen aus.** Bei Arbeitsbeginn je Dokument Abrufdatum, Revision und soweit verfügbar Digest festhalten. Pro geplantem Modul die konkreten Regeln, Abweichungen und Tests angeben. Referenztexte werden verlinkt und in eigenen Worten wiedergegeben.
+Die Matrix ist der Start des Herkunftsnachweises. **Der Codec und die synthetischen Testvektoren aus 1A sind umgesetzt.** Bei weiteren Arbeitspaketen je Dokument Abrufdatum, Revision und soweit verfügbar Digest festhalten. Pro geplantem Modul die konkreten Regeln, Abweichungen und Tests angeben. Referenztexte werden verlinkt und in eigenen Worten wiedergegeben.
 
 | Geplantes Modul | Primäre Grundlage | Nachweis bei Implementierung |
 | --- | --- | --- |
@@ -23,6 +23,14 @@ Die Matrix ist der Start des Herkunftsnachweises. **Alle geplanten Implementieru
 | WA8DED | Williamson/Guelzow, Host Mode User’s Guide, Stand 1993, und dokumentierte Client-Beobachtungen. [WA8DED-Guide](https://www.ir3ip.net/iw3fqg/doc/wa8ded.htm) | Terminal-/Binärmodus, Antwortcodes, Status und gemessene Erweiterungen nach Client und Version. |
 | AX.25-Digi | TAPR § 3.12 und explizite Legacy-Digipeater-Tests. [TAPR-Spezifikation](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf) | H-Bit, Via-Pfad, UI-Deduplikation, Connected-Retries, getrennte Trace-Evidenz. |
 | Intelligentes Routing und NET/ROM | ZephPacket-Metrik. FlexNet-Dokumentation als konzeptionelle Inspiration. Eigenes Wireprofil bzw. Primärreferenz für NET/ROM vor der optionalen Umsetzung festlegen. [Routingkonzept](ROUTING.md) | Eigene Spezifikation, Simulation und reproduzierbare Kantenmessung. Interoperabilitätsaussagen mit namentlicher Referenz und Version. |
+
+## Herkunft des Codecs und der Vektoren aus 1A
+
+| Dateien | Herkunft und Umsetzung |
+| --- | --- |
+| [API](../include/zephpacket/ax25.h), [Codec](../src/ax25/ax25.c) | Eigene C99-Implementierung, MIT. TAPR AX.25 v2.2, Juli 1998, abgerufen am 7. Dezember 2026. §§ 3.2–3.5, 3.7–3.8, 3.12 und 4.2 liefern Adresse, PID, FCS und Control. § 4.3.3.8 liefert TEST mit optionaler Info. Maximal sechs Via-Felder, LoRa-Byteordnung und strikte Behandlung der reservierten SSID-Bits wie im [lokalen Profil](PROTOCOLS.md#ax25-und-das-zephpacket-lora-profil) festgelegt. |
+| [Vektorgenerator](../tests/ax25/golden_vectors.py), [Golden-Vektoren](../tests/ax25/golden_vectors.h) | Eigene synthetische Eingaben gemäß denselben Spezifikationsabschnitten. Die unabhängige Referenz spiegelt Bytes, verwendet Python `binascii.crc_hqx` in MSB-Reihenfolge und spiegelt das Ergebnis. Der C-Codec rechnet reflektiert mit `0x8408`. Der bekannte Testwert `0x906e` für `123456789` verankert beide. Keine übernommenen Test-Fixtures oder externen Mitschnitte. |
+| [Hosttests](../tests/ax25/test_ax25.c), [CMake](../CMakeLists.txt) | Eigenständige Tests und Builddefinition, MIT. C-Standardbibliothek für Codec und Test-Harness, Python-Standardbibliothek nur für die unabhängige Vektorprüfung. |
 
 ## Nachweis pro Datei, Abhängigkeit und Testdaten
 

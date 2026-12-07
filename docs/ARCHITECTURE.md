@@ -28,7 +28,15 @@ Die erste Mischbetriebsfreigabe gilt für ein konkret freigegebenes Funkprofil u
 
 ## Build- und Betriebsprofile
 
-| Build | Aktive Funktionsmodule |
+Builds kombinieren drei unabhängig konfigurierte Dimensionen. Devicetree beschreibt die tatsächlich vorhandene Hardware. Kconfig und Buildsystem validieren die Kombination gegen Board und Rolle.
+
+| Dimension | Konfiguration |
+| --- | --- |
+| Funkprotokoll | MeshCore, AX.25 oder beide. Nur aktivierte Protokollmodule und passende Dienste werden eingebunden. |
+| Geräterolle | Companion, Repeater/Digipeater oder passiver Observer. Die Rolle legt Weiterleitung, lokale Dienste und TX-Fähigkeit fest. |
+| Hosttransport | BLE, Wi-Fi/TCP und USB/Serial als getrennte Optionen. Boardfähigkeiten und benötigte Dienste bestimmen erlaubte Kombinationen. Die Optionsnamen werden beim späteren Firmware-Aufbau festgelegt. |
+
+| Basisprofil | Aktive Funktionsmodule |
 | --- | --- |
 | MeshCore-only Companion | MeshCore Companion und Administration |
 | AX.25-only Companion | AX.25 Codec, KISS oder WA8DED/L2 und Administration |
@@ -38,7 +46,11 @@ Die erste Mischbetriebsfreigabe gilt für ein konkret freigegebenes Funkprofil u
 | Dual-Protokoll-Repeater | Beide Weiterleitungspfade und Administration |
 | Multiprotokoll-Observer, später | Empfang und Telemetrie. Das Build-Profil bietet keine RF-TX-Funktion. |
 
-Kconfig setzt Rollen, Protokolle, Dienste und Ressourcenobergrenzen. Laufzeitumschaltung ist in dafür gebauten Images vorgesehen. Eine Umschaltung beendet oder verwirft betroffene Sitzungen und Aufträge mit nachvollziehbarem Ergebnis, lässt laufende Operationen definiert abschließen und behält das Airtime-Konto. AX.25-only erzeugt keine MeshCore-Adverts oder ACKs. MeshCore-only erzeugt keine AX.25-Weiterleitung oder Antwort. Dual nutzt ein gemeinsames, explizit qualifiziertes Funkprofil. Sendeseite und Empfänger stimmen Frequenz, BW, SF, CR, Sync, Header, PHY-CRC und IQ ab. Präambel und RX-Duty-Cycle müssen je Empfangsrichtung praktisch zusammenpassen.
+Die primären Heltec-V3-Ziele sind **Dual-Companion mit BLE** und **Dual-Companion mit Wi-Fi**. Bei BLE laufen MeshCore Companion und der gewählte AX.25-Dienst gleichzeitig über eindeutig getrennte GATT-Dienste. Bei Wi-Fi/TCP sind beide gleichzeitig über getrennte Endpunkte erreichbar. USB/Serial kann entsprechend Boardrevision und Portzuordnung hinzukommen. Der jeweils ungenutzte BLE- oder Wi-Fi-Stack bleibt in Kconfig aus und wird nicht gelinkt. Die Abnahme prüft aufgelöste Kconfig, Linker-Map und den gleichzeitigen Zugriff je Haupttransport.
+
+Ein Dual-Companion mit BLE plus Wi-Fi bleibt ein optionales Buildprofil außerhalb der verpflichtenden Entwicklung und Abnahme. Qualifikation erst nach vollständiger Integration beider Funkprotokolle und nachgewiesenen RAM-, Flash-, Heap- und Stackreserven unter gleichzeitiger Last. MeshCore-Kontaktlimits, AX.25-Funktionsumfang und betriebliche Stabilitätsreserven sind Abnahmegrenzen. [Buildmatrix und Ressourcenbudget](RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+
+Kconfig setzt außerdem Dienste und Ressourcenobergrenzen. Laufzeitumschaltung ist in dafür gebauten Images vorgesehen. Eine Umschaltung beendet oder verwirft betroffene Sitzungen und Aufträge mit nachvollziehbarem Ergebnis, lässt laufende Operationen definiert abschließen und behält das Airtime-Konto. AX.25-only erzeugt keine MeshCore-Adverts oder ACKs. MeshCore-only erzeugt keine AX.25-Weiterleitung oder Antwort. Dual nutzt ein gemeinsames, explizit qualifiziertes Funkprofil. Sendeseite und Empfänger stimmen Frequenz, BW, SF, CR, Sync, Header, PHY-CRC und IQ ab. Präambel und RX-Duty-Cycle müssen je Empfangsrichtung praktisch zusammenpassen.
 
 ## Passive Diagnose
 

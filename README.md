@@ -8,7 +8,17 @@ Die ersten Zielgeräte sind Heltec V3, ThinkNode M1 und SenseCAP T1000-E. Compan
 
 ## Projektstand
 
-Die Architekturplanung liegt vor. Firmware, Hardware- und Mischbetriebsabnahme stehen aus. Der erste Implementierungsschritt ist ein portabler AX.25-Codec mit unabhängigen Testvektoren, ohne Radiozugriff. [Wiedereinstieg](PROJECT_STATUS.md) · [Roadmap](ROADMAP.md)
+Der erste AX.25-Codec ist als eigenständige C99-Bibliothek umgesetzt. Funkintegration, Geräte- und Mischbetriebsabnahme stehen aus. [Wiedereinstieg](PROJECT_STATUS.md) · [Roadmap](ROADMAP.md)
+
+## Native Linux-Hosttests
+
+```sh
+cmake -S . -B /tmp/zephpacket-host -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/zephpacket-host
+ctest --test-dir /tmp/zephpacket-host --output-on-failure
+```
+
+Für die Sanitizer-Prüfung ein separates Buildverzeichnis mit `-DZEPHPACKET_SANITIZERS=ON` verwenden. Die Hosttests benötigen Python 3 für den Vergleich der unabhängigen Golden-Vektoren. Die Bibliothek allein kann mit `-DBUILD_TESTING=OFF` ohne Python gebaut werden. [Codec-API](include/zephpacket/ax25.h) · [Teststatus](PROJECT_STATUS.md)
 
 ## Dokumentation
 

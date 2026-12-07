@@ -19,7 +19,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 0 – Projektgrundlagen
 
-**Status:** Dokumentarisch geliefert. Baseline-Lauf 0A und technische Grenzwerte zur Implementierungsfreigabe offen.
+**Status:** 0A-Buildlauf und Referenztests dokumentiert. Transportabhängige Ressourcen- und Laufzeitgrenzen stehen aus. [Baseline 0A](docs/baseline/README.md)
 
 - **Umfang und Voraussetzung:** Bestehende Evaluierung, technische Ausgangsbasis, eigene Lizenz-/Herkunftsstrategie und nachvollziehbare Trennung zwischen Historie und Entscheidungen.
 - **Arbeitspakete:** ADRs, Spezifikationsmatrix, Testplan, vorläufige Ressourcenbudgets. 0A liefert resolved West-Manifest, SDK/Compiler, Kconfig/Overlays, Board-Targets sowie Build- und Testbefunde für die drei primären Boards als Companion und Repeater.
@@ -28,7 +28,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 1 – AX.25-Codec und passive Klassifikation
 
-**Status:** Geplant. Erstes Arbeitspaket 1A unten.
+**Status:** 1A umgesetzt und auf Linux geprüft. 1B ist der nächste Implementierungsschritt. [Nachweise](PROJECT_STATUS.md#arbeitspaket-1a)
 
 - **Umfang und Voraussetzung:** Öffentliche Spezifikationen, nachvollziehbare Regeln des ZephPacket-LoRa-Profils und eigene Vektor-Herkunft.
 - **Arbeitspakete:** 1A Adressen, FCS, Framegrenzen und syntaktische Modulo-8-Frameprüfung. 1B passiver Klassifikator mit MeshCore-Headerprüfungen, versionierten Vektoren, Fehlerdiagnose und Typ-/Längenmatrix.
@@ -49,8 +49,8 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 **Status:** Geplant. HF-Versuche stehen unter separater Freigabe.
 
 - **Umfang und Voraussetzung:** Codec und Radio Manager abgenommen. Heltec V3 zuerst. Testmodus und Referenzgerät sind versioniert.
-- **Arbeitspakete:** KISS und UI zuerst über USB/Serial. Danach Heltec-TCP und BLE-Transportadapter nach jeweiligem Nachweis. MeshCore Companion parallel. LinBPQ/BPQ32, unveränderte AXLoRaTNC-Station sowie LinFBB-Grundpfad prüfen. Frühe M1-/T1000-E-Laufzeit- und Präambelprüfungen.
-- **Abnahme und Regression:** Je vorgesehener Kombination ein Host↔Funk-Rundlauf mit bytegenauer Prüfung in beide Richtungen. KISS-Framefragmentierung, Escapes, Backpressure und Reconnect ohne Modusverwechslung. Keine unbeabsichtigte Antwort oder Weiterleitung in der festgelegten Legacy-Matrix. Unveränderten MeshCore-Companion und -Repeater einbeziehen. Ein Offenbefund sperrt die betroffene Freigabekombination.
+- **Arbeitspakete:** KISS und UI zuerst über USB/Serial am Prüfplatz. Danach zwei primäre Heltec-Dual-Companion-Builds, je einer für BLE und für Wi-Fi/TCP. In jedem Build MeshCore Companion und den AX.25-Dienst gleichzeitig über den Haupttransport bereitstellen. Unbenutzten drahtlosen Stack über Kconfig ausschließen. LinBPQ/BPQ32, unveränderte AXLoRaTNC-Station sowie LinFBB-Grundpfad prüfen. Frühe M1-/T1000-E-Laufzeit- und Präambelprüfungen.
+- **Abnahme und Regression:** Je vorgesehener Kombination ein Host↔Funk-Rundlauf mit bytegenauer Prüfung in beide Richtungen. KISS-Framefragmentierung, Escapes, Backpressure und Reconnect ohne Modusverwechslung. Keine unbeabsichtigte Antwort oder Weiterleitung in der festgelegten Legacy-Matrix. Unveränderten MeshCore-Companion und -Repeater einbeziehen. Je ein gleichzeitiger MeshCore-/AX.25-Nachweis für BLE und Wi-Fi, einschließlich Kconfig-/Linker-Prüfung. Ein Offenbefund sperrt die betroffene Freigabekombination.
 - **Risiko:** AXLoRaTNC-KISS-RX-Verhalten, kurze Präambel auf RX-Duty-Cycle, fehlende USB-Endpunkte, Heltec Wi-Fi/BLE-Speicherreserve. Natives AX.25 auf gemeinsamem PHY bleibt von den tatsächlich getesteten Profilen abhängig.
 
 ## Phase 4 – Connected Mode und WA8DED
@@ -76,7 +76,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 **Status:** Forschungs- und Folgephase.
 
 - **Umfang und Voraussetzung:** Stabiler Legacy-Digi-Pfad, passive Messdaten mit Provenienz und belastbare Budgetprüfung.
-- **Arbeitspakete:** Gerichtete Nachbartabellen, Airtime-Kosten pro erfolgreich zugestelltem Byte, Pfadwahl unter Alterung/Fehlern und begrenzte bedarfsgesteuerte Messung. Primär Offline-Simulation. Aktive Steuerframes erst nach ADR und Freigabe. NET/ROM eigenständig entscheiden.
+- **Arbeitspakete:** Gerichtete Nachbartabellen, Airtime-Kosten pro erfolgreich zugestelltem Byte, Pfadwahl unter Alterung/Fehlern und begrenzte bedarfsgesteuerte Messung. Primär Offline-Simulation. Aktive Steuerframes erst nach ADR und Freigabe. NET/ROM eigenständig entscheiden. FlexNet-inspiriertes Hop-by-Hop über lokale AX.25-Links bleibt eine unverbindliche [Forschungsoption](docs/ROUTING.md#langfristige-forschungsoption--hop-by-hop-mit-lokalen-ax25-links).
 - **Abnahme und Regression:** Gegen statische und Hopcount-Pfade bei gleicher Last vergleichen. Auf mindestens einer vorher festgelegten asymmetrischen Modelltopologie niedrigere Airtime pro zugestelltem Byte bei mindestens gleicher Zustellquote. Routing-/Probe-Overhead innerhalb des vereinbarten Caps und des Gesamtbudgets, null Pfadschleifen in der Referenzmatrix. Betrieb transparenter Legacy-Digis regressieren. Simulation und HF-Messung getrennt ausweisen.
 - **Risiko:** Lückenhafte Beobachtung, asymmetrische oder korrelierte Verluste und alte Angaben. Pfadverbesserungen und Hardware-Reichweiten nicht aus synthetischen Lasten ableiten.
 
@@ -86,11 +86,11 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 - **Umfang und Voraussetzung:** Stabile Kernfunktionen für die freizugebenden Profile, Ressourcen- und Energieziele je Board, dokumentierte Clientmatrix.
 - **Arbeitspakete:** Vollständige Companion-/Repeater-Abnahme Heltec V3, ThinkNode M1 und T1000-E. Passives Monitoring-Profil, Energieoptimierung, optional ein OnAir-Adapter. Später XIAO nRF52840 mit Wio-SX1262-Kit, RAK4631 oder weitere Boards.
-- **Abnahme und Regression:** Alle sechs Kernprofile in der für jedes Board vorgesehenen Kombination bauen. Pro Board mindestens je ein Dual-Companion- und Dual-Repeater-Durchlauf, inklusive gegenläufiger Frame- und Legacy-Tests. Jede ausgeschriebene Transportfunktion nachweisen. Budgets und Kontaktlimits erfüllen oder sichtbare Entscheidung dokumentieren. Observer im Testaufbau mit null TX. Verlust der Diagnosedaten ist messbar und blockiert die Funkpfade nicht.
+- **Abnahme und Regression:** Alle sechs Kernprofile in der für jedes Board vorgesehenen Kombination bauen. Pro Board mindestens je ein Dual-Companion- und Dual-Repeater-Durchlauf, inklusive gegenläufiger Frame- und Legacy-Tests. Jede ausgeschriebene Transportfunktion nachweisen. Die getrennten Heltec-BLE-/Wi-Fi-Profile sind verpflichtend. Kombination von BLE und Wi-Fi nur als optionale Abnahme nach vollständiger Integration und gemessenen Reserven. Bestehende Kontaktlimits, AX.25-Funktionalität und Stabilitätsreserven dabei erhalten. Observer im Testaufbau mit null TX. Verlust der Diagnosedaten ist messbar und blockiert die Funkpfade nicht.
 - **Risiko:** Nicht gleiche Radiofamilien, Boardrevisionen, USB-Topologie und RAM-/Energiegrenzen. Messszenario und genaue Freigabekombination Bestandteil der Veröffentlichung.
 
 ## Erstes Implementierungsarbeitspaket 1A
 
-**Empfehlung:** Einen portablen AX.25-Framecodec für Modulo-8-UI/I/S/U einschließlich Adressierung, Längenprüfung und FCS implementieren. Eingabe und Ausgabe sind Bytefelder mit expliziter Länge, nachvollziehbarem Fehlercode und Aufruferpuffer. Der Codec arbeitet deterministisch und ohne Heap, I/O oder Zephyr-Treiber. Typabhängige PID-/Info-Regeln und das unterstützte Via-Limit vor der Implementierung im eigenen Protokollprofil festhalten. Grenzfälle für noch unentschiedene Legacy-Varianten bleiben als offene Testfälle sichtbar.
+**Umgesetzt:** Portabler AX.25-Framecodec für Modulo-8-UI/I/S/U einschließlich Adressierung, Längenprüfung und FCS. Eingabe und Ausgabe sind Bytefelder mit expliziter Länge, nachvollziehbarem Fehlercode und Aufruferpuffer. Der Codec arbeitet deterministisch und ohne Heap, I/O oder Zephyr-Treiber. Typabhängige PID-/Info-Regeln und das unterstützte Via-Limit vor der Implementierung im eigenen Protokollprofil festhalten. Grenzfälle für noch unentschiedene Legacy-Varianten bleiben als offene Testfälle sichtbar.
 
 Lieferumfang sind Codec-Dateien und API, ein nativer Hosttest, unabhängige Golden-Vektoren mit Herkunftsangaben und eine ergänzte Protokollmatrix. Abnahme umfasst alle 36 Zielzeichen, exakte Vektoren für jede aktive Frameklasse, SSID-/H-/C-/Endbit-Grenzfälle, 17- und 255-Byte-Funkframes, abgeschnittene Adressen/Control/PID, falsche FCS und Überlängen. Positiv- und Negativkorpus unter ASan/UBSan ausführen, soweit verfügbar. Die bisherige Evaluierung und produktive Projekte bleiben dabei unberührt. Radioeingriff, passive Klassifikation, KISS und L2-Zustandsmaschine folgen als separate Pakete. Damit ist 1A auch ohne Gerätezugang oder aufgelösten ZInkCore-Build ausführbar.

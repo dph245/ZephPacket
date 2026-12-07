@@ -6,13 +6,26 @@ Die Zahlen sind **vorgeschlagene Entwicklungsbudgets** für inkrementelle Kosten
 
 | Board und Rolle | Bekannter Stand | Erstbudget für Dual-Profil | Startkonfiguration |
 | --- | --- | --- | --- |
-| Heltec V3 Companion | ESP32-S3/SX1262 ohne PSRAM. Historisches Wi-Fi-plus-BLE-Boardprofil mit 120 Kontakten und ca. 2 KiB freier DRAM laut Board-Konfiguration. | Ziel Δ ≤ 16 KiB fest reservierter RAM und ≤ 96 KiB App-Flash beim ersten Dual-Profil mit einem AX.25-Transport. Kombinierte Wi-Fi-/BLE-Variante nur mit eigens belegter Gesamtrechnung und ausreichender Mindestreserve. | MeshCore BLE plus AX.25 über USB/Serial. Separater TCP-Build und Auswertung des Worst Case für BLE + Wi-Fi + zwei logische Dienste. Board-/WLAN- und BLE-Puffer einzeln ausweisen. |
+| Heltec V3 Companion | ESP32-S3/SX1262 ohne PSRAM. Historisches Wi-Fi-plus-BLE-Boardprofil mit 120 Kontakten und ca. 2 KiB freier DRAM laut Board-Konfiguration. | Ziel Δ ≤ 16 KiB fest reservierter RAM und ≤ 96 KiB App-Flash beim ersten Dual-Profil mit einem AX.25-Transport. Kombinierte Wi-Fi-/BLE-Variante nur mit eigens belegter Gesamtrechnung und ausreichender Mindestreserve. | Je ein primärer Dual-Build mit BLE oder Wi-Fi. In jedem Build beide Funkprotokolle über den Haupttransport gleichzeitig bedienen. USB/Serial kann je nach Board separat hinzukommen. |
 | ThinkNode M1 Companion | nRF52840/SX1262, historisch 503.624 B Flash und 226.272 B statischer RAM. 350 Kontakte im betrachteten Build. Display benötigt laut Board-Konfiguration zusätzlich Heap. | Ziel Δ ≤ 12 KiB fest reservierter RAM und ≤ 64 KiB App-Flash. | USB oder BLE als AX.25-Dienst, 1 Link mit MAXFRAME 1, kleine PACLEN und wenige gleichzeitige Verbindungen. |
 | SenseCAP T1000-E Companion | nRF52840/LR1110, historisch 218.080 B statischer RAM im Pager-Build. 350 Kontakte im betrachteten 0.2.6-Build. | Ziel Δ ≤ 12 KiB fest reservierter RAM und ≤ 64 KiB App-Flash. | USB oder BLE als AX.25-Dienst, 1 Link mit MAXFRAME 1. LR1110-spezifische Treiber-/Arbeitsqueue-Kosten getrennt messen. |
 | Heltec V3, M1, T1000-E als Repeater | Bestehende Repeater-Builds. Historisch M1 301.064 B Flash und 92.060 B statischer RAM. | Ziel Δ ≤ 12 KiB fest reservierter RAM und ≤ 64 KiB App-Flash. | MeshCore-Routing plus begrenzter AX.25-Digi-Cache und Digi-TX-Queue. AX.25-Linkkanäle und Host-L2 entfallen in der Grundrolle. |
 | Passiver Observer, später | Eigene Rolle pro Board erforderlich. | Ziel Δ ≤ 8 KiB fest reservierter RAM für Beobachtungspools und Metadaten ohne zusätzlichen Netzwerkstack. | TX-frei. Begrenzte Raw-/Event-Queues und Zähler für verworfene Diagnosen. |
 
 **Abnahmegrenzen.** Absolute Grenzwerte ergeben sich aus dem kleineren App-/OTA-Slot und der realen allocierbaren RAM-Region je Board. Als vorläufiges Ziel unter definierter Worst-Case-Last mindestens 4 KiB freier Heap im knappen internen Heap-Pool, bei ESP32 zusätzlich maximale zusammenhängende Allokation über der größten noch benötigten Allokation. Je erfasstem Thread mindestens 20 % Stackreserve. Builds mit mehreren Heaps, statischen Pools oder ohne konfigurierten allgemeinen Heap benötigen äquivalent ausgewiesene Reserven pro Speicherregion. Funkempfang, MeshCore-Kontaktlimit und vollständige Log-/Transport-Funktion gehören in die gleiche Messung. Die historischen Werte stammen aus verschiedenen Builds und sind nicht als einheitliche freie Reserve verrechenbar. [Baselines der Hardware-Evaluierung](../Evaluierung/README.md#anwendung-und-hardware)
+
+## Heltec V3 Buildmatrix
+
+| Profil | Funkprotokoll | Rolle | Hosttransporte | Abnahmestatus |
+| --- | --- | --- | --- | --- |
+| Dual-Companion BLE | MeshCore und AX.25 | Companion | BLE für beide Dienste. Wi-Fi-Stack aus. USB/Serial optional. | Primäres Ziel |
+| Dual-Companion Wi-Fi | MeshCore und AX.25 | Companion | Wi-Fi/TCP für beide Dienste. Bluetooth-Stack aus. USB/Serial optional. | Primäres Ziel |
+| Dual-Companion BLE plus Wi-Fi | MeshCore und AX.25 | Companion | BLE und Wi-Fi gleichzeitig. USB/Serial optional. | Optional. Erst nach voller Integration und Lastnachweis qualifizieren. |
+| Protokoll- und Rollenregression | MeshCore-only, AX.25-only, Dual je nach Rolle | Companion oder Repeater | Ein freigegebener Board-Transport oder lokale Administration, je Rolle | Basisprofile aus der [Architektur](ARCHITECTURE.md#build--und-betriebsprofile) |
+
+Den BLE-Kandidaten mit einer passenden BLE-MeshCore-Baseline, den Wi-Fi-Kandidaten mit der Wi-Fi-MeshCore-Baseline vergleichen. Für beide Hauptprofile gelinkte und weggelassene Transportkomponenten, Kontaktgrenze, App-/OTA-Slot, internen RAM, Heap-Reserve und Stack-Hochwasserstände nachweisen. Verfügbarkeit beider logischer Dienste gleichzeitig prüfen. Das historische ZInkCore-Profil mit 120 Kontakten und gleichzeitigem BLE/Wi-Fi dient als Vergleichsbefund. Kontaktgrenzen der jeweils zu erhaltenden Produktkonfiguration werden vor der Qualifikation festgeschrieben. Ein kombiniertes Profil wird nur freigegeben, wenn es diese Grenzen, die AX.25-Funktionalität und die betrieblichen Reserven vollständig wahrt. Scheitert der Nachweis, gelten die separaten Profile weiter.
+
+Der aktuelle ZInkCore-Baseline-Build mit aktivem BLE und Wi-Fi meldet für Heltec V3 als Companion 379.808 B in der 380.672-B-DRAM-Linkerregion, bei 120 MeshCore-Kontakten. Die rechnerischen 864 B sind kein Laufzeit-Heap-Nachweis. Dieser Befund ist der historische Profilvergleich für spätere Messungen an den getrennten Dual-Companion-Builds. [Buildmessung 0A](baseline/README.md#ergebnis-des-baseline-laufs)
 
 ## Puffer und Eigentum
 

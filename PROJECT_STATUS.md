@@ -1,21 +1,31 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Phase 0 ist dokumentarisch bearbeitet. Der reproduzierbare Build-Baseline-Lauf und die Freigabe des ersten Implementierungspakets stehen aus.** ZephPacket enthält Projekt- und Forschungsdokumentation. Es gibt noch keine ZephPacket-Firmware, Gerätefreigabe oder bestätigte Client-Kompatibilität.
+Stand 7. Dezember 2026. **Arbeitspaket 1A ist umgesetzt und auf Linux geprüft.** Die ZInkCore-Baseline 0A wurde am Planungspin in einem isolierten West-Arbeitsbereich für alle sechs Board-/Rollen-Kombinationen gebaut. ZephPacket-Geräte- und Client-Abnahmen stehen aus. [Evaluierung](Evaluierung/README.md)
 
 ## Wiedereinstieg
 
-1. [ADR-0001](docs/adr/0001-ax25-eigenentwicklung.md), [Protokollprofil](docs/PROTOCOLS.md) und [Arbeitspaket 1A](ROADMAP.md#erstes-implementierungsarbeitspaket-1a) lesen.
-2. Für den Codec das AX.25-Referenzdokument und das projektspezifische LoRa-Profil nach Abschnitt und Revision festhalten. Adressregeln, Längen und unabhängige FCS-Vektoren vor der Implementierung festlegen. Dazu sind weder ein Firmware-Build noch Hardware erforderlich.
-3. Separat die Referenz-Builds in einer isolierten ZephPacket-Umgebung reproduzieren. Erst Phase 2 hängt vom reproduzierten MeshCore-/Radio-Baseline-Lauf ab. Die Erstqualifikation des LR1110 und der Speicherbedarf von BLE plus Wi-Fi beginnen früh und bleiben eigene Nachweise.
+1. **Nächster Schritt 1B:** Den passiven Multiprotokoll-Klassifikator auf den geprüften Codec setzen. Versioniertes MeshCore-Korpus und unbekannte, beschädigte und mehrdeutige Fälle vorbereiten. Eine gültige eindeutige Klassifikation liefert höchstens eine Zustellung. 1B bekommt keinen TX-Einstieg.
+2. Die [reproduzierte Baseline](docs/baseline/README.md) für die spätere Radio-Manager-Regression und für getrennte Heltec-Transportvergleiche verwenden. Den Legacy-Wirevertrag und die Kontaktlimits am jeweiligen Haupttransport erfassen, bevor die neuen Kconfig-Profile gebaut werden.
+3. In Phase 2 Radio Manager und Airtime-Admission im Fake-Radio prüfen. In Phase 3 die beiden primären Heltec-Dual-Companion-Profile mit gleichzeitiger MeshCore-/AX.25-Nutzung je Haupttransport qualifizieren. Der kombinierte Build bleibt optional. [Roadmap](ROADMAP.md) · [Buildmatrix](docs/RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
 
-| Referenz | Eingefrorener Planungspunkt | Stand der Prüfung |
-| --- | --- | --- |
-| ZInkCore | `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` | Lokaler HEAD und Manifest geprüft. Bestehende Quellen und Patches sind Basis für den späteren Import. |
-| Zephyr | `add26c03d61f469481fefca6256da82a3aff831a` plus importierte West-Module und ZInkCore-Patches | Hauptrevision geprüft. Aufgelöste Modulliste, Zephyr-SDK, Compiler, Board-Targets, Overlays, Kconfig und Binär-/Map-Fingerprints werden beim Baseline-Build festgeschrieben. |
-| MeshCore-Referenz | `a2921870ce519bc05db29e1a8aa6d717ba19624c` | Protokollbefunde aus der archivierten Evaluierung. ZInkCore bleibt Integrationsbasis. |
-| AXLoRaTNC-Gegenstation | Fork `a414031aba157a59ebbfd9158f95dc6718b12cb0`, Upstream `1d6b391d9ec9adda3103137161ccfe4900c6323c` | Archivierter Tree-Gleichstand. Eine Gegenstation für Phase 3 muss zusätzlich mit Board, Firmware-/Build-ID, Optionen und Funkprofil erfasst werden. |
+## Arbeitspaket 1A
 
-[ZInkCore-West-Pin](https://github.com/dph245/ZInkCore/blob/015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4/zephcore/west.yml) · [Historische Commit- und Quellenprüfung](Evaluierung/quellen-und-frames.md)
+Die C99-Bibliothek kodiert und dekodiert vollständige AX.25-LoRa-Frames mit FCS. Sie erkennt die aktive Modulo-8-Teilmenge, prüft Rufzeichen, SSID-Bits, Endbit, Via-Grenze, Control und PID und liefert typisierte Fehler. Der Decoder referenziert die Info-Bytes im originalen Puffer. Der Encoder kann diese Bytes im selben Puffer erneut kodieren. API und Implementierung sind Zephyr-, Hardware- und Transport-unabhängig und benötigen keinen Heap. MIT und die Herkunft der eigenen Spezifikationsableitungen und synthetischen Testdaten sind dokumentiert. [API](include/zephpacket/ax25.h) · [Profil](docs/PROTOCOLS.md#codec-api-in-1a) · [Herkunft](docs/LICENSING.md#herkunft-des-codecs-und-der-vektoren-aus-1a)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Linux x86_64, GCC 14.2.0, C99 Release, `-Werror` | 2/2 CTest-Tests. Der Codec-Test enthält 12 gültige und 19 ungültige Golden-Frames, alle 36 Zielzeichen, alle 128 I-Control-Kombinationen sowie FCS-Bitfehler, Puffergrenzen und überlappende Info-Bytes. Der zweite Test vergleicht die Golden-Datei bytegenau mit dem unabhängigen Python-Generator. |
+| Linux x86_64, GCC 14.2.0, Debug, ASan/UBSan | 2/2 CTest-Tests bei `detect_leaks=0`. LeakSanitizer brach mit aktivierter Leckprüfung wegen der ptrace-Umgebung ab. Adress- und Undefined-Behavior-Prüfungen waren aktiv. |
+| Isolierter C99-Objektbuild `-Os -fstack-usage` | x86_64: 1.436 B `.text`, 72 B `.rodata`, 0 B `.data/.bss`. Cortex-M4/Thumb mit GCC 14.3.0: 1.080 B `.text`, 18 B `.rodata`, 0 B `.data/.bss`. Die einzigen undefinierten Symbole im ARM-Objekt sind Standard-C-Speicherfunktionen. |
+| Speichervertrag | `sizeof(ax25_frame)=104 B` auf x86_64. GCC meldet für Decode/Encode im Einzelobjekt statische Stack-Frames von 176/80 B auf x86_64 und 144/40 B auf Cortex-M4. Dazu kommen Aufruferpuffer und die Stackkosten aufgerufener Funktionen. Das sind keine Firmware-Linkerwerte oder Stack-Hochwasserstände. |
+
+Reproduktion mit `cmake -S . -B /tmp/zephpacket-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror`, dann `cmake --build /tmp/zephpacket-host` und `ctest --test-dir /tmp/zephpacket-host --output-on-failure`. Für Sanitizer ein separates Verzeichnis mit `-DZEPHPACKET_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Debug` konfigurieren und `ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1` für CTest setzen, wenn LeakSanitizer unter dem Runner nicht verfügbar ist.
+
+## Baseline 0A
+
+Gepinnt sind ZInkCore `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` und Zephyr `add26c03d61f469481fefca6256da82a3aff831a`. Die App stammt aus einem Git-Archiv des Pins, die geklonten Module aus sauberen Revisionen und der Patchsatz aus ZInkCore. ZInkCore-Hostsuite `python3 tests/run.py run` **268/268**, Boardmanifest **47/47**. Alle sechs App-Builds für Heltec V3, ThinkNode M1 und T1000-E als Companion und Repeater bestanden. Die Buildbefehle, Linkerwerte, Image-Hashes und aufgelöste West-Liste liegen im [Baseline-Verzeichnis](docs/baseline/README.md). Der Heltec-V3-Companion mit den bisherigen BLE-/Wi-Fi-Defaults belegt laut Linker 379.808 von 380.672 B DRAM bei 120 MeshCore-Kontakten. Die Differenz von 864 B ist keine Laufzeitreserve und stützt die Priorisierung getrennter Builds. M1 und T1000-E behalten in der Baseline je 350 Companion-Kontakte.
+
+Der reine Bibliotheksbuild mit `-DBUILD_TESTING=OFF` bestand separat ohne Python-Suche. Die Hosttests des Codecs und die Firmware-Baseline sind getrennte Nachweise. Die ZInkCore-Referenzen enthalten den neuen AX.25-Codec nicht. Es gab keine Funkübertragungen oder Änderungen in produktiven Firmware-Repositories.
 
 ## Überführung der Evaluierung
 
@@ -38,7 +48,7 @@ Die drei Dateien unter [Evaluierung](Evaluierung/README.md) bleiben als Forschun
 | --- | --- |
 | On-Air-Profil und zulässiger Betrieb | Vor HF-Abnahme. Aktive MeshCore-Konfiguration, erlaubtes SRD-/Amateurfunkprofil, belegte Bandbreite, ERP, Präambel und Rückfall auf Dauer-RX messen. |
 | MeshCore-Integration und Budgetjournal | Vor produktivem TX in Phase 2. Integrationsstelle anhand Baseline belegen. Ausfallsichere Airtime-Abrechnung gegen unabhängige Fensterrechnung prüfen. |
-| AX.25-Profilgrenzen | In 1A sechs Via-Felder als Startannahme für AXLoRaTNC-Interop prüfen. TAPR-Profil, zulässige Legacy-Bits und PID-Escape als dokumentierte Entscheidungen festziehen. |
-| Dienste auf einem Board | USB-Zuordnung, BLE-Client und Wi-Fi-Betrieb anhand der tatsächlichen Boardrevision und Speicherreserve qualifizieren. Kompatibilitätsmatrix erst nach Tests füllen. |
+| AX.25-Legacy-Interop | 1A setzt sechs Via-Felder, beide reservierten Bits und einen bytegetreuen PID-Escape um. Die Funkinteroperabilität mit unveränderten Peers und Unterstützung weiterer Controls bleiben später zu prüfen. |
+| Dienste auf einem Board | Primär getrennte Heltec BLE-/Wi-Fi-Builds mit gleichzeitigem Zugriff auf beide Protokolle je Haupttransport. USB-Zuordnung und tatsächliche Ressourcen je Board messen. Die kombinierte Variante ist eine spätere Option ohne verpflichtende Abnahme. |
 | XPacket und COM-Bridge | Direkt über USB/Serial qualifizieren. Bridge gesondert nach Clientbedarf, Framing und Latenz bewerten. |
 | Intelligentes Routing und NET/ROM | Modell, Nutzen, Overhead und Interoperabilität sind Forschungsfragen der Phase 6. Aktive Routing-/Messframes brauchen einen eigenen ADR und eine HF-Freigabe. |
