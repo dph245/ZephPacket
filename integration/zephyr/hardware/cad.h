@@ -13,6 +13,8 @@ struct zp_hw_cad_ops {
     int (*verify_standby)(const struct device *dev);
     int (*disarm)(const struct device *dev);
     int (*fence)(const struct device *dev);
+    /* Optional recovery for explicit configuration, under the operation mutex. */
+    int (*config_recover)(const struct device *dev);
     uint32_t (*minimum_us)(const struct device *dev);
     uint32_t done;
     uint32_t detected;
@@ -24,6 +26,7 @@ struct zp_hw_cad_ops {
 int zp_hw_cad_run(const struct device *dev, const struct zp_hw_cad_ops *ops, uint32_t budget_us,
                   uint64_t dispatch_us, bool *locked);
 int zp_hw_cad_recover(const struct device *dev, const struct zp_hw_cad_ops *ops);
+void zp_hw_lr1110_reset_seen(uint8_t reset);
 bool zp_hw_cad_edge(const struct device *dev);
 void zp_hw_io_error(int cause, bool busy);
 int zp_hw_refuse_tx(void);

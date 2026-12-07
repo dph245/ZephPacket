@@ -1,0 +1,259 @@
+zp-m1-meshcore
+  7373fbf: {'FLASH': 508792, 'RAM': 229024}
+  Korrektur: {'FLASH': 508892, 'RAM': 229024}
+  Delta: {'FLASH': 100, 'RAM': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=6144, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  20022148 00000030 b capture
+  20001bd4 00000018 d edge_wake
+  2002660c 00000070 b totals
+  00071214 00000022 T zp_hw_refuse_tx
+  lora_radio_send: 7ac9a:	f7f6 baa5 	b.w	711e8 <zp_hw_refuse_tx> -> 7acf4:	f7f6 ba8e 	b.w	71214 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 7b262:	f7f5 bfc1 	b.w	711e8 <zp_hw_refuse_tx> -> 7b2be:	f7f5 bfa9 	b.w	71214 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 7ad4a:	f7f6 ba4d 	b.w	711e8 <zp_hw_refuse_tx> -> 7ada4:	f7f6 ba36 	b.w	71214 <zp_hw_refuse_tx>
+  App-Image geändert.
+
+zp-m1-meshcore-diag
+  7373fbf: {'FLASH': 508968, 'RAM': 229664}
+  Korrektur: {'FLASH': 509068, 'RAM': 229664}
+  Delta: {'FLASH': 100, 'RAM': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=6144, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  20022148 00000030 b capture
+  20001bd4 00000018 d edge_wake
+  20022178 00000280 b ring
+  20026894 00000070 b totals
+  000712c8 00000022 T zp_hw_refuse_tx
+  lora_radio_send: 7ad4a:	f7f6 baa7 	b.w	7129c <zp_hw_refuse_tx> -> 7ada4:	f7f6 ba90 	b.w	712c8 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 7b312:	f7f5 bfc3 	b.w	7129c <zp_hw_refuse_tx> -> 7b36e:	f7f5 bfab 	b.w	712c8 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 7adfa:	f7f6 ba4f 	b.w	7129c <zp_hw_refuse_tx> -> 7ae54:	f7f6 ba38 	b.w	712c8 <zp_hw_refuse_tx>
+  App-Image geändert.
+
+zp-m1-dual
+  7373fbf: {'FLASH': 508824, 'RAM': 229024}
+  Korrektur: {'FLASH': 508924, 'RAM': 229024}
+  Delta: {'FLASH': 100, 'RAM': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=6144, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  20022148 00000030 b capture
+  20001bd4 00000018 d edge_wake
+  2002660c 00000070 b totals
+  00071238 00000022 T zp_hw_refuse_tx
+  lora_radio_send: 7acbe:	f7f6 baa5 	b.w	7120c <zp_hw_refuse_tx> -> 7ad18:	f7f6 ba8e 	b.w	71238 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 7b286:	f7f5 bfc1 	b.w	7120c <zp_hw_refuse_tx> -> 7b2e2:	f7f5 bfa9 	b.w	71238 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 7ad6e:	f7f6 ba4d 	b.w	7120c <zp_hw_refuse_tx> -> 7adc8:	f7f6 ba36 	b.w	71238 <zp_hw_refuse_tx>
+  App-Image geändert.
+
+zp-m1-dual-diag
+  7373fbf: {'FLASH': 509000, 'RAM': 229664}
+  Korrektur: {'FLASH': 509100, 'RAM': 229664}
+  Delta: {'FLASH': 100, 'RAM': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=6144, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  20022148 00000030 b capture
+  20001bd4 00000018 d edge_wake
+  20022178 00000280 b ring
+  20026894 00000070 b totals
+  000712ec 00000022 T zp_hw_refuse_tx
+  lora_radio_send: 7ad6e:	f7f6 baa7 	b.w	712c0 <zp_hw_refuse_tx> -> 7adc8:	f7f6 ba90 	b.w	712ec <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 7b336:	f7f5 bfc3 	b.w	712c0 <zp_hw_refuse_tx> -> 7b392:	f7f5 bfab 	b.w	712ec <zp_hw_refuse_tx>
+  lora_radio_test_cw: 7ae1e:	f7f6 ba4f 	b.w	712c0 <zp_hw_refuse_tx> -> 7ae78:	f7f6 ba38 	b.w	712ec <zp_hw_refuse_tx>
+  App-Image geändert.
+
+zp-t1000-meshcore
+  7373fbf: {'FLASH': 391280, 'RAM': 220832}
+  Korrektur: {'FLASH': 392180, 'RAM': 220832}
+  Delta: {'FLASH': 900, 'RAM': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=2048, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  20020fe8 00000030 b capture
+  2000129c 00000018 d edge_wake
+  200220a8 000003c0 b lr11xx_data_0
+  200253b8 00000070 b totals
+  0006bb2e 0000001e T zp_hw_lr1110_reset_seen
+  0006bab8 00000022 T zp_hw_refuse_tx
+  lora_radio_send: 756ba:	f7f6 b941 	b.w	6b940 <zp_hw_refuse_tx> -> 75a32:	f7f6 b841 	b.w	6bab8 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 75bfe:	f7f5 be9f 	b.w	6b940 <zp_hw_refuse_tx> -> 75f78:	f7f5 bd9e 	b.w	6bab8 <zp_hw_refuse_tx>
+  App-Image geändert.
+
+zp-t1000-meshcore-diag
+  7373fbf: {'FLASH': 391456, 'RAM': 221472}
+  Korrektur: {'FLASH': 392356, 'RAM': 221472}
+  Delta: {'FLASH': 900, 'RAM': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=2048, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  20020fe8 00000030 b capture
+  2000129c 00000018 d edge_wake
+  20022328 000003c0 b lr11xx_data_0
+  20021018 00000280 b ring
+  20025640 00000070 b totals
+  0006bbe2 0000001e T zp_hw_lr1110_reset_seen
+  0006bb6c 00000022 T zp_hw_refuse_tx
+  lora_radio_send: 7576a:	f7f6 b943 	b.w	6b9f4 <zp_hw_refuse_tx> -> 75ae2:	f7f6 b843 	b.w	6bb6c <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 75cae:	f7f5 bea1 	b.w	6b9f4 <zp_hw_refuse_tx> -> 76028:	f7f5 bda0 	b.w	6bb6c <zp_hw_refuse_tx>
+  App-Image geändert.
+
+zp-t1000-dual
+  7373fbf: {'FLASH': 391312, 'RAM': 220832}
+  Korrektur: {'FLASH': 392212, 'RAM': 220832}
+  Delta: {'FLASH': 900, 'RAM': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=2048, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  20020fe8 00000030 b capture
+  2000129c 00000018 d edge_wake
+  200220a8 000003c0 b lr11xx_data_0
+  200253b8 00000070 b totals
+  0006bb52 0000001e T zp_hw_lr1110_reset_seen
+  0006badc 00000022 T zp_hw_refuse_tx
+  lora_radio_send: 756de:	f7f6 b941 	b.w	6b964 <zp_hw_refuse_tx> -> 75a56:	f7f6 b841 	b.w	6badc <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 75c22:	f7f5 be9f 	b.w	6b964 <zp_hw_refuse_tx> -> 75f9c:	f7f5 bd9e 	b.w	6badc <zp_hw_refuse_tx>
+  App-Image geändert.
+
+zp-t1000-dual-diag
+  7373fbf: {'FLASH': 391488, 'RAM': 221472}
+  Korrektur: {'FLASH': 392388, 'RAM': 221472}
+  Delta: {'FLASH': 900, 'RAM': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=350, CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, CONFIG_HEAP_MEM_POOL_SIZE=2048, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  20020fe8 00000030 b capture
+  2000129c 00000018 d edge_wake
+  20022328 000003c0 b lr11xx_data_0
+  20021018 00000280 b ring
+  20025640 00000070 b totals
+  0006bc06 0000001e T zp_hw_lr1110_reset_seen
+  0006bb90 00000022 T zp_hw_refuse_tx
+  lora_radio_send: 7578e:	f7f6 b943 	b.w	6ba18 <zp_hw_refuse_tx> -> 75b06:	f7f6 b843 	b.w	6bb90 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 75cd2:	f7f5 bea1 	b.w	6ba18 <zp_hw_refuse_tx> -> 7604c:	f7f5 bda0 	b.w	6bb90 <zp_hw_refuse_tx>
+  App-Image geändert.
+
+zp-heltec-ble-meshcore
+  7373fbf: {'FLASH': 654276, 'iram0_0_seg': 90672, 'dram0_0_seg': 294912}
+  Korrektur: {'FLASH': 654276, 'iram0_0_seg': 90672, 'dram0_0_seg': 294912}
+  Delta: {'FLASH': 0, 'iram0_0_seg': 0, 'dram0_0_seg': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=45056, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  3fccad70 00000030 b capture
+  3fc9dd48 00000018 d edge_wake
+  3fccea20 00000070 b totals
+  4201e3fc 00000024 T zp_hw_refuse_tx
+  lora_radio_send: 42037b8e:	e68525        	call8	4201e3e0 <zp_hw_refuse_tx> -> 42037bce:	e682e5        	call8	4201e3fc <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 42038446:	e5f9a5        	call8	4201e3e0 <zp_hw_refuse_tx> -> 4203848a:	e5f725        	call8	4201e3fc <zp_hw_refuse_tx>
+  lora_radio_test_cw: 42037d0a:	e66d65        	call8	4201e3e0 <zp_hw_refuse_tx> -> 42037d4a:	e66b25        	call8	4201e3fc <zp_hw_refuse_tx>
+  MCUboot-Image bytegleich zu 7373fbf.
+  App-Image geändert.
+
+zp-heltec-ble-meshcore-diag
+  7373fbf: {'FLASH': 654276, 'iram0_0_seg': 90672, 'dram0_0_seg': 295560}
+  Korrektur: {'FLASH': 654276, 'iram0_0_seg': 90672, 'dram0_0_seg': 295560}
+  Delta: {'FLASH': 0, 'iram0_0_seg': 0, 'dram0_0_seg': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=45056, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  3fccad70 00000030 b capture
+  3fc9dd48 00000018 d edge_wake
+  3fccada0 00000280 b ring
+  3fcceca8 00000070 b totals
+  4201e404 00000024 T zp_hw_refuse_tx
+  lora_radio_send: 42037c1a:	e67d65        	call8	4201e3f0 <zp_hw_refuse_tx> -> 42037c52:	e67b25        	call8	4201e404 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 420384d2:	e5f1e5        	call8	4201e3f0 <zp_hw_refuse_tx> -> 4203850e:	e5ef65        	call8	4201e404 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 42037d96:	e665a5        	call8	4201e3f0 <zp_hw_refuse_tx> -> 42037dce:	e66365        	call8	4201e404 <zp_hw_refuse_tx>
+  MCUboot-Image bytegleich zu 7373fbf.
+  App-Image geändert.
+
+zp-heltec-ble-dual
+  7373fbf: {'FLASH': 654276, 'iram0_0_seg': 90672, 'dram0_0_seg': 294912}
+  Korrektur: {'FLASH': 654276, 'iram0_0_seg': 90672, 'dram0_0_seg': 294912}
+  Delta: {'FLASH': 0, 'iram0_0_seg': 0, 'dram0_0_seg': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=45056, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  3fccad70 00000030 b capture
+  3fc9dd48 00000018 d edge_wake
+  3fccea20 00000070 b totals
+  4201e41c 00000024 T zp_hw_refuse_tx
+  lora_radio_send: 42037bae:	e68525        	call8	4201e400 <zp_hw_refuse_tx> -> 42037bee:	e682e5        	call8	4201e41c <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 42038466:	e5f9a5        	call8	4201e400 <zp_hw_refuse_tx> -> 420384aa:	e5f725        	call8	4201e41c <zp_hw_refuse_tx>
+  lora_radio_test_cw: 42037d2a:	e66d65        	call8	4201e400 <zp_hw_refuse_tx> -> 42037d6a:	e66b25        	call8	4201e41c <zp_hw_refuse_tx>
+  MCUboot-Image bytegleich zu 7373fbf.
+  App-Image geändert.
+
+zp-heltec-ble-dual-diag
+  7373fbf: {'FLASH': 654276, 'iram0_0_seg': 90672, 'dram0_0_seg': 295560}
+  Korrektur: {'FLASH': 654276, 'iram0_0_seg': 90672, 'dram0_0_seg': 295560}
+  Delta: {'FLASH': 0, 'iram0_0_seg': 0, 'dram0_0_seg': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=y, CONFIG_WIFI=n, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=45056, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  3fccad70 00000030 b capture
+  3fc9dd48 00000018 d edge_wake
+  3fccada0 00000280 b ring
+  3fcceca8 00000070 b totals
+  4201e420 00000024 T zp_hw_refuse_tx
+  lora_radio_send: 42037c36:	e67d65        	call8	4201e40c <zp_hw_refuse_tx> -> 42037c6e:	e67b25        	call8	4201e420 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 420384ee:	e5f1e5        	call8	4201e40c <zp_hw_refuse_tx> -> 4203852a:	e5ef65        	call8	4201e420 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 42037db2:	e665a5        	call8	4201e40c <zp_hw_refuse_tx> -> 42037dea:	e66365        	call8	4201e420 <zp_hw_refuse_tx>
+  MCUboot-Image bytegleich zu 7373fbf.
+  App-Image geändert.
+
+zp-heltec-wifi-meshcore
+  7373fbf: {'FLASH': 879572, 'iram0_0_seg': 72080, 'dram0_0_seg': 336152}
+  Korrektur: {'FLASH': 879572, 'iram0_0_seg': 72080, 'dram0_0_seg': 336152}
+  Delta: {'FLASH': 0, 'iram0_0_seg': 0, 'dram0_0_seg': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=n, CONFIG_WIFI=y, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=73728, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  3fccf068 00000030 b capture
+  3fc9a174 00000018 d edge_wake
+  3fcd4a44 00000070 b totals
+  42024d34 00000024 T zp_hw_refuse_tx
+  lora_radio_send: 4204a3fa:	da91e5        	call8	42024d18 <zp_hw_refuse_tx> -> 4204a43a:	da8fa5        	call8	42024d34 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 4204acb2:	da0665        	call8	42024d18 <zp_hw_refuse_tx> -> 4204acf6:	da03e5        	call8	42024d34 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 4204a576:	da7a25        	call8	42024d18 <zp_hw_refuse_tx> -> 4204a5b6:	da77e5        	call8	42024d34 <zp_hw_refuse_tx>
+  MCUboot-Image bytegleich zu 7373fbf.
+  App-Image geändert.
+
+zp-heltec-wifi-meshcore-diag
+  7373fbf: {'FLASH': 879572, 'iram0_0_seg': 72080, 'dram0_0_seg': 336800}
+  Korrektur: {'FLASH': 879572, 'iram0_0_seg': 72080, 'dram0_0_seg': 336800}
+  Delta: {'FLASH': 0, 'iram0_0_seg': 0, 'dram0_0_seg': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=n, CONFIG_WIFI=y, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=73728, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  3fccf068 00000030 b capture
+  3fc9a174 00000018 d edge_wake
+  3fccf098 00000280 b ring
+  3fcd4ccc 00000070 b totals
+  42024d44 00000024 T zp_hw_refuse_tx
+  lora_radio_send: 4204a48a:	da8a25        	call8	42024d2c <zp_hw_refuse_tx> -> 4204a4c6:	da87e5        	call8	42024d44 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 4204ad42:	d9fea5        	call8	42024d2c <zp_hw_refuse_tx> -> 4204ad82:	d9fc25        	call8	42024d44 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 4204a606:	da7265        	call8	42024d2c <zp_hw_refuse_tx> -> 4204a642:	da7025        	call8	42024d44 <zp_hw_refuse_tx>
+  MCUboot-Image bytegleich zu 7373fbf.
+  App-Image geändert.
+
+zp-heltec-wifi-dual
+  7373fbf: {'FLASH': 879572, 'iram0_0_seg': 72080, 'dram0_0_seg': 336152}
+  Korrektur: {'FLASH': 879572, 'iram0_0_seg': 72080, 'dram0_0_seg': 336152}
+  Delta: {'FLASH': 0, 'iram0_0_seg': 0, 'dram0_0_seg': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=n, CONFIG_WIFI=y, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=73728, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  3fccf068 00000030 b capture
+  3fc9a174 00000018 d edge_wake
+  3fcd4a44 00000070 b totals
+  42024d54 00000024 T zp_hw_refuse_tx
+  lora_radio_send: 4204a41e:	da91e5        	call8	42024d3c <zp_hw_refuse_tx> -> 4204a45a:	da8fa5        	call8	42024d54 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 4204acd6:	da0665        	call8	42024d3c <zp_hw_refuse_tx> -> 4204ad16:	da03e5        	call8	42024d54 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 4204a59a:	da7a25        	call8	42024d3c <zp_hw_refuse_tx> -> 4204a5d6:	da77e5        	call8	42024d54 <zp_hw_refuse_tx>
+  MCUboot-Image bytegleich zu 7373fbf.
+  App-Image geändert.
+
+zp-heltec-wifi-dual-diag
+  7373fbf: {'FLASH': 879572, 'iram0_0_seg': 72080, 'dram0_0_seg': 336800}
+  Korrektur: {'FLASH': 879572, 'iram0_0_seg': 72080, 'dram0_0_seg': 336800}
+  Delta: {'FLASH': 0, 'iram0_0_seg': 0, 'dram0_0_seg': 0}
+  App-Kconfig nach Pfadnormalisierung identisch.
+  CONFIG_BT=n, CONFIG_WIFI=y, CONFIG_ZEPHCORE_MAX_CONTACTS=120, CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000, CONFIG_HEAP_MEM_POOL_SIZE=73728, CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1, CONFIG_MAIN_STACK_SIZE=6144, CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE=4096, CONFIG_ZEPHCORE_LORA_RX_DUTY_CYCLE=n, CONFIG_SPI_ASYNC=n, CONFIG_SPI_RTIO=n
+  3fccf068 00000030 b capture
+  3fc9a174 00000018 d edge_wake
+  3fccf098 00000280 b ring
+  3fcd4ccc 00000070 b totals
+  42024d64 00000024 T zp_hw_refuse_tx
+  lora_radio_send: 4204a4aa:	da8a25        	call8	42024d4c <zp_hw_refuse_tx> -> 4204a4e6:	da87e5        	call8	42024d64 <zp_hw_refuse_tx>
+  lora_radio_zc_send_async: 4204ad62:	d9fea5        	call8	42024d4c <zp_hw_refuse_tx> -> 4204ada2:	d9fc25        	call8	42024d64 <zp_hw_refuse_tx>
+  lora_radio_test_cw: 4204a626:	da7265        	call8	42024d4c <zp_hw_refuse_tx> -> 4204a662:	da7025        	call8	42024d64 <zp_hw_refuse_tx>
+  MCUboot-Image bytegleich zu 7373fbf.
+  App-Image geändert.

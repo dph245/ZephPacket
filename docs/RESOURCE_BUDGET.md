@@ -228,3 +228,30 @@ App-Linkerbelegung in Byte. Die Klammern zeigen das Delta gegen dasselbe Profil 
 | heltec-wifi | dual | an | 879.572 (+0) | 336.800 (+0) | 72.080 (+0) |
 
 Alle 16 aufgelösten App-Konfigurationen sind nach Normalisierung der West-Pfade identisch. Kontaktlimits und Transportprofile sind damit unverändert. Die acht Heltec-MCUboot-Images sind bytegleich zum Vergleichsstand. Die Linkerberichte zeigen keinen zusätzlichen statischen RAM-Verbrauch. Die ELF-Auszüge dokumentieren die TX-Abweisung in den gelinkten App-Einstiegen und beim T1000-E zusätzlich im LR1110-HAL. Die 32 neuen Image-Hashes wurden nach dem Build geprüft. [Linker-, Kconfig- und ELF-Auszüge](phase2-zephyr/hardware-lr1110-link-evidence.txt) · [SHA-256-Manifest](phase2-zephyr/hardware-lr1110-artifacts.sha256)
+
+## Nachprüfung von 7373fbf
+
+Die Werte stammen aus App-Linkerberichten der gepinnten Companion-Builds. Die Klammern zeigen das Delta gegen `7373fbfc4b5eb3f0a48751c3d44ef339091d9b2e` mit gleichem Board, Profil und Ringmodus. Bei Heltec steht RAM für `dram0_0_seg` und IRAM für `iram0_0_seg`.
+
+| Board | Profil | Ring | Flash in B | RAM in B | IRAM in B |
+| --- | --- | --- | ---: | ---: | ---: |
+| m1 | meshcore | aus | 508.892 (+100) | 229.024 (+0) | – |
+| m1 | meshcore | an | 509.068 (+100) | 229.664 (+0) | – |
+| m1 | dual | aus | 508.924 (+100) | 229.024 (+0) | – |
+| m1 | dual | an | 509.100 (+100) | 229.664 (+0) | – |
+| t1000 | meshcore | aus | 392.180 (+900) | 220.832 (+0) | – |
+| t1000 | meshcore | an | 392.356 (+900) | 221.472 (+0) | – |
+| t1000 | dual | aus | 392.212 (+900) | 220.832 (+0) | – |
+| t1000 | dual | an | 392.388 (+900) | 221.472 (+0) | – |
+| heltec-ble | meshcore | aus | 654.276 (+0) | 294.912 (+0) | 90.672 (+0) |
+| heltec-ble | meshcore | an | 654.276 (+0) | 295.560 (+0) | 90.672 (+0) |
+| heltec-ble | dual | aus | 654.276 (+0) | 294.912 (+0) | 90.672 (+0) |
+| heltec-ble | dual | an | 654.276 (+0) | 295.560 (+0) | 90.672 (+0) |
+| heltec-wifi | meshcore | aus | 879.572 (+0) | 336.152 (+0) | 72.080 (+0) |
+| heltec-wifi | meshcore | an | 879.572 (+0) | 336.800 (+0) | 72.080 (+0) |
+| heltec-wifi | dual | aus | 879.572 (+0) | 336.152 (+0) | 72.080 (+0) |
+| heltec-wifi | dual | an | 879.572 (+0) | 336.800 (+0) | 72.080 (+0) |
+
+Die aufgelöste App-Kconfig ist nach Normalisierung der Scratch-Pfade in allen 16 Paaren identisch. Damit bleiben auch Transport, Kontaktlimits, Heap-Konfiguration und Stacks gleich. Die beiden nRF-Targets benötigen je Variante 100 B mehr Flash auf dem M1 und 900 B auf dem T1000-E. Statischer RAM und die Heltec-Flash-/IRAM-Regionen bleiben gleich. Die acht Heltec-MCUboot-Images sind bytegleich. Die App-Images haben in allen 16 Paaren unterschiedliche Hashes. Die ELF-Auszüge prüfen die gelinkten regulären und administrativen TX-Einstiege auf `zp_hw_refuse_tx`. Der LR1110-Opcode-Schutz ist bytegleich im Treiberquelltext. Für SX126x sind die komplette HAL-Datei und für beide nRF-Ziele beide SPIM-Treiberdateien bytegleich. Die ELF-Dateien enthalten keine Simulatoradapter-Symbole.
+
+Die 32 gespeicherten Image-Hashes des Ausgangsstands und die 32 Hashes der frisch gebauten Korrektur wurden geprüft. [ELF- und Kconfig-Auszüge](phase2-zephyr/hardware-status-link-evidence.txt) · [SHA-256 der Korrektur](phase2-zephyr/hardware-status-artifacts.sha256)

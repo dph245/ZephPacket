@@ -30,15 +30,39 @@
  	k_work_submit_to_queue(config->work_q != NULL ? config->work_q : &k_sys_work_q,
  			       &data->irq_work);
  }
-@@ -296,7 +302,17 @@
- 		goto unlock;
- 	}
+@@ -291,12 +297,36 @@
  
+ 	k_mutex_lock(&data->lock, K_FOREVER);
+ 
+-	ret = lora_radio_op_begin(dev, LORA_RADIO_OP_CONFIG);
+-	if (ret < 0) {
+-		goto unlock;
+-	}
+-
 -	ret = fn(dev, cfg);
 +	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
++	const struct zp_hw_cad_ops *ops = &zc->ops->candidate_cad;
 +
-+	if (zc->candidate_locked) {
-+		ret = zp_hw_cad_recover(dev, &zc->ops->candidate_cad);
++	if (zc->candidate_locked && ops->config_recover != NULL) {
++		/* Claim without the ordinary wake/IRQ path: it can fail before the
++		 * LR1110 recovery has acknowledged its reset or restored routing. */
++		if (data->op != LORA_RADIO_OP_NONE) {
++			ret = -EBUSY;
++			goto unlock;
++		}
++		data->op = LORA_RADIO_OP_CONFIG;
++		ret = ops->config_recover(dev);
++		if (ret == 0) {
++			data->irq_stale = false;
++		}
++	} else {
++		ret = lora_radio_op_begin(dev, LORA_RADIO_OP_CONFIG);
++		if (ret < 0) {
++			goto unlock;
++		}
++		if (zc->candidate_locked) {
++			ret = zp_hw_cad_recover(dev, ops);
++		}
 +	}
 +	if (ret == 0) {
 +		ret = fn(dev, cfg);
@@ -49,7 +73,7 @@
  	/* A configuration that failed may have left the radio half set up */
  	data->configured = (ret >= 0);
  
-@@ -364,14 +380,14 @@
+@@ -364,14 +394,14 @@
  			  uint8_t *data_buf, uint32_t data_len,
  			  struct k_poll_signal *async)
  {
@@ -66,7 +90,7 @@
  
  	struct lora_radio_waiter waiter = {0};
  	int ret;
-@@ -535,7 +551,7 @@
+@@ -535,7 +565,7 @@
  int lora_radio_test_cw(const struct device *dev, uint32_t frequency,
  		       int8_t tx_power, uint16_t duration)
  {
@@ -498,3 +522,17 @@
  #else
  	while (dev_data->wake_flag == false) {
  	}
+--- a/drivers/display/ssd16xx.c
++++ b/drivers/display/ssd16xx.c
+@@ -144,8 +144,9 @@
+ 
+ 	err = mipi_dbi_command_write(config->mipi_dev, &config->dbi_config,
+ 				      cmd, data, len);
+-	mipi_dbi_release(config->mipi_dev, &config->dbi_config);
+-	return err;
++	int release_err = mipi_dbi_release(config->mipi_dev, &config->dbi_config);
++
++	return err != 0 ? err : release_err;
+ }
+ 
+ static inline int ssd16xx_write_uint8(const struct device *dev, uint8_t cmd,

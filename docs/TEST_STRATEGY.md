@@ -328,3 +328,43 @@ Die 16 App-Linkerberichte und aufgelösten Konfigurationen werden gegen dieselbe
 ```
 
 Die Geräteabnahme bleibt zurückgestellt. Es gab keinen Gerätetest, Flashvorgang oder HF-Test.
+
+### Nachprüfung von 7373fbf
+
+Vergleichsrevision ist `7373fbfc4b5eb3f0a48751c3d44ef339091d9b2e`. Das skriptbasierte Prüfsystem kompiliert Funktionsdefinitionen aus zwei isolierten, gepatchten West-Bäumen. Für die LR1110-Befehlsfehler laufen der tatsächliche Zephyr-HAL, die gepinnten Semtech-Funktionen und die nativen RX-Aufrufer gegen einen synthetischen SPI-/BUSY-/DIO-Endpunkt. Beim M1 laufen der SSD16xx-Befehlspfad, die MIPI-DBI-Freigabe und der SPIM-Treiber gegen synthetische GPIO-/SPI-Endpunkte. Die E-Paper-Prüfung kompiliert den gepinnten CFB-Aufrufer mit simulierten Framebuffer- und Paneloperationen.
+
+| Lauf | Gezielte Assertion auf `7373fbf` | Positiver Lauf der Nacharbeit |
+| --- | --- | --- |
+| `lr1110-command` | `rx_start_mode(&dev, mode) == -EIO` | DIO1-Routing mit abgelehntem Befehl sperrt alle drei RX-Pfade. |
+| `lr1110-clear` | `rx_start_mode(&dev, mode) == -EIO` | Abgelehnter IRQ-Clear sperrt alle drei RX-Pfade auch bei bereits inaktiver DIO-Leitung. |
+| `lr1110-reset` | `radio.reset_clears == 1` | Ein abgelehnter Standby- oder GetStatus-Befehl lässt die Sperre und Resetursache bestehen. Nach der Quittierung bleibt ein abgelehnter Wiederaufbau vorgemerkt. Der nächste erfolgreiche Versuch konfiguriert den Chip und erlaubt den ersten RX-IRQ. |
+| `spim-display` | `ssd16xx_write_cmd(&display, 0x24, &payload, 1) == -EIO` | Fehlerweitergabe, blockierte Folgetransfers bis zur Deassertion, unabhängiger SPI2-Transfer, nächster Displaytransfer und Erhalt des ursprünglichen Transferfehlers bestehen. Bei regelmäßigem und periodischem Refresh wird der neue Bildhash erst nach erfolgreichem Flush gespeichert. |
+
+Für die beiden LR1110-Schreibbefehle starten die Negativtests mit `CMD_PERR`. Die positive Matrix umfasst auch `CMD_FAIL`, `CMD_DAT` und einen reservierten Status, jeweils mit erfolgreicher SPI-Übertragung und BUSY-Freigabe.
+
+```bash
+repo=$PWD
+# west_7373fbf aus dem archivierten Ausgangscommit, candidate aus der Nacharbeit
+for test in lr1110-command lr1110-clear lr1110-reset spim-display; do
+  result=0
+  python3 integration/zephyr/tests/test_pinned_native.py "$west_7373fbf" "$test" \
+    >"$test-7373fbf.log" 2>&1 || result=$?
+  test "$result" -eq 1 || exit 1
+done
+grep -F 'rx_start_mode(&dev, mode) == -EIO' lr1110-{command,clear}-7373fbf.log
+grep -F 'radio.reset_clears == 1' lr1110-reset-7373fbf.log
+grep -F 'ssd16xx_write_cmd(&display, 0x24, &payload, 1) == -EIO' spim-display-7373fbf.log
+
+export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
+for test in lr1110 lr1110-routing lr1110-command lr1110-clear lr1110-reset spim spim-nss spim-display cad; do
+  python3 integration/zephyr/tests/test_pinned_native.py "$candidate" "$test" --sanitizers
+done
+python3 integration/zephyr/tests/test_pinned_native.py "$candidate" cad --ticks 32768 --sanitizers
+```
+
+Die vollständige Wiederholung folgt den [Befehlen für native Kandidaten](#native-spi-dio-kandidaten-reproduzieren). Linux x86_64, GCC 14.2.0, Python 3.13.5, CMake 3.31.6, Ninja 1.12.1, West 1.5.0, Zephyr SDK 1.0.1 mit Arm/Xtensa GCC 14.3.0. Die Firmware-Pins sind ZInkCore `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4`, Zephyr `add26c03d61f469481fefca6256da82a3aff831a` und die Module aus [der eingefrorenen West-Auflösung](baseline/zinkcore-west-resolved.yml).
+
+- Host Release und getrenntes ASan/UBSan mit `-Werror` je 7/7 CTest. Kein CTest übersprungen. Der Build mit `BUILD_TESTING=OFF` bestand. LeakSanitizer war deaktiviert.
+- Vier unselektierte Läufe auf `native_sim/native/64` bei 10.000 Ticks/s je 21/21. Zusatzlauf `-test=hardware_cad::*` bei 32.768 Ticks/s mit 7/7 und 14 abgewählten älteren Fällen. Die beiden nativen CAD-Hostläufe decken beide Tickraten ab.
+- `python3 zephcore/scripts/board_manifest.py check` mit 47 Manifesten und null Fehlern. `python3 tests/run.py run` mit 268/268, `integration/zephyr/test-rx-baseline.sh "$zinkcore_checkout"` mit 270/270. Beide 0A-Hashlisten mit zusammen 12/12.
+- Die Companion-Matrix verwendet je 16 Pristine-Builds im Vergleich und im korrigierten Stand. Der letzte LR1110-spezifische Stand wurde in allen vier T1000-E-Varianten erneut mit `west build -p always` gebaut. Ressourcen, Kconfig und ELF-Sendeabweisung stehen im [Ressourcenvergleich](RESOURCE_BUDGET.md#nachprüfung-von-7373fbf).

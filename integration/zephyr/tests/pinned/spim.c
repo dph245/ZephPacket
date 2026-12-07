@@ -21,7 +21,7 @@
 #define NRF_SPIM_EVENT_STARTED 2U
 #define NRF_SPIM_IS_320MHZ_SPIM(reg) false
 
-struct device { void *data; };
+struct device { void *data; const void *config; };
 struct gpio_dt_spec { const struct device *port; unsigned pin; };
 struct spi_config {
     unsigned operation;
@@ -260,12 +260,65 @@ static bool zp_hw_cad_command_allowed(void *dev) { return false; }
 static bool zp_hw_mark_trigger(void *dev) { return false; }
 static void zp_hw_mark_command_done(void *dev) {}
 
+#ifdef DISPLAY_CASE
+struct mipi_dbi_config { struct spi_config config; };
+struct mipi_dbi_spi_config { const struct device *spi_dev; };
+struct ssd16xx_config {
+    const struct device *mipi_dev;
+    struct mipi_dbi_config dbi_config;
+};
+struct mipi_dbi_driver_api {
+    int (*release)(const struct device *, const struct mipi_dbi_config *);
+};
+static int driver_api_release(const struct device *dev, const struct spi_config *cfg);
+static int mipi_dbi_spi_release(const struct device *dev, const struct mipi_dbi_config *cfg);
+static const struct mipi_dbi_driver_api mipi_dbi_api = {.release = mipi_dbi_spi_release};
+#define SPI_DRIVER_API_spi (&spi_api)
+#define SPI_DRIVER_API_mipi_dbi (&mipi_dbi_api)
+#undef DEVICE_API_GET
+#define DEVICE_API_GET(class, dev) SPI_DRIVER_API_##class
+
+static int spi_release(const struct device *dev, const struct spi_config *cfg)
+{
+    return driver_api_release(dev, cfg);
+}
+static void ssd16xx_busy_wait(const struct device *dev) {}
+static int mipi_dbi_command_write(const struct device *dev, const struct mipi_dbi_config *cfg,
+                                 uint8_t cmd, const uint8_t *bytes, size_t len)
+{
+    const struct mipi_dbi_spi_config *mipi = dev->config;
+    uint8_t command[] = {cmd, len == 0 ? 0 : bytes[0]};
+    const struct spi_buf buffer = {.buf = command, .len = sizeof(command)};
+    const struct spi_buf_set tx = {.buffers = &buffer, .count = 1};
+
+    return driver_api_transceive(mipi->spi_dev, &cfg->config, &tx, NULL);
+}
+#define ZEPHCORE_DISPLAY_HAS_SSD16XX 1
+#define CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL 16
+static const struct device *disp_dev;
+static bool disp_initialized, is_epd, disp_on;
+static uint32_t epd_frame_hash, epd_last_frame_hash, epd_partial_count;
+static bool doom_game_is_running(void) { return false; }
+static void epd_sleep(void) {}
+static void color_flush_ops(void) {}
+static int display_blanking_off(const struct device *dev) { return 0; }
+static int display_blanking_on(const struct device *dev) { return 0; }
+static int ssd16xx_fill_ram_white(const struct device *dev) { return 0; }
+static inline int ssd16xx_write_cmd(const struct device *dev, uint8_t cmd,
+                             const uint8_t *bytes, size_t len);
+static int cfb_framebuffer_finalize(const struct device *dev)
+{
+    const uint8_t data = 0xff;
+    return ssd16xx_write_cmd(dev, 0x24, &data, 1);
+}
+#endif
+
 /* DRIVER SOURCE */
 
 static int test_spim(void)
 {
     struct driver_data data = {0};
-    const struct device dev = { &data };
+    const struct device dev = {.data = &data};
     const uint8_t write_bytes[] = {0x1d, 0};
     const uint8_t standby_bytes[] = {0x80, 0x00};
     const struct spi_buf write_buf = {(void *)write_bytes, 2};
@@ -327,7 +380,7 @@ static int test_nss(void)
     for (unsigned mode = 0; mode < 2; ++mode) {
         const bool manual = mode == 0;
         struct driver_data data = {0};
-        const struct device dev = {&data};
+        const struct device dev = {.data = &data};
         const struct spi_config cfg = {.cs = {true, {&dev, 1}}};
         struct lr11xx_hal_context hal = {.spi_dev = &dev, .nss = {&dev, 2}};
         const uint8_t *standby = manual ? lr_standby : sx_standby;
@@ -399,7 +452,7 @@ static int test_nss(void)
     }
 
     struct driver_data data = {0};
-    const struct device dev = {&data};
+    const struct device dev = {.data = &data};
     bus = (__typeof__(bus)){.dev = &dev, .wait_mode = 2};
     const struct spi_config hold_only = {
         .operation = SPI_HOLD_ON_CS, .cs = {true, {&dev, 1}},
@@ -421,9 +474,64 @@ static int test_nss(void)
 }
 #endif
 
+#ifdef DISPLAY_CASE
+static int test_display(void)
+{
+    struct driver_data spi3_data = {0}, spi2_data = {0};
+    const struct device spi3 = {.data = &spi3_data}, spi2 = {.data = &spi2_data};
+    const struct mipi_dbi_spi_config mipi_config = {.spi_dev = &spi3};
+    const struct device mipi = {.config = &mipi_config};
+    const struct ssd16xx_config panel_config = {
+        .mipi_dev = &mipi,
+        .dbi_config.config = {.operation = SPI_HOLD_ON_CS | SPI_LOCK_ON,
+                              .cs = {true, {&spi3, 1}}},
+    };
+    const struct device display = {.config = &panel_config};
+    const uint8_t payload = 0xff;
+
+    bus = (__typeof__(bus)){.dev = &spi3, .wait_mode = 2, .fail_deassert = true};
+    CHECK(ssd16xx_write_cmd(&display, 0x24, &payload, 1) == -EIO);
+    CHECK(bus.nss && !bus.running && !spi3_data.ctx.owned && bus.starts == 1);
+    CHECK(ssd16xx_write_cmd(&display, 0x24, &payload, 1) == -EIO);
+    CHECK(bus.starts == 1); /* Deassert retries, transfer remains blocked. */
+
+    const __typeof__(bus) spi3_bus = bus;
+    bus = (__typeof__(bus)){.dev = &spi2, .wait_mode = 2};
+    const uint8_t standby[] = {0x80, 0};
+    const struct spi_buf cmd = {.buf = (void *)standby, .len = sizeof(standby)};
+    const struct spi_buf_set tx = {.buffers = &cmd, .count = 1};
+    CHECK(driver_api_transceive(&spi2, &unselected, &tx, NULL) == 0);
+    CHECK(bus.starts == 1 && bus.last_write[0] == 0x80);
+
+    bus = spi3_bus;
+    bus.fail_deassert = false;
+    CHECK(ssd16xx_write_cmd(&display, 0x24, &payload, 1) == 0);
+    CHECK(bus.starts == 2 && !bus.nss && !spi3_data.ctx.owned);
+    bus.wait_mode = 0;
+    CHECK(ssd16xx_write_cmd(&display, 0x24, &payload, 1) == -ETIMEDOUT);
+    disp_dev = &display;
+    disp_initialized = is_epd = disp_on = true;
+    bus.wait_mode = 2;
+    for (unsigned periodic = 0; periodic < 2; ++periodic) {
+        epd_partial_count = periodic ? CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL : 0;
+        ++epd_frame_hash;
+        bus.fail_deassert = true;
+        mc_display_finalize();
+        CHECK(epd_last_frame_hash != epd_frame_hash);
+        bus.fail_deassert = false;
+        mc_display_finalize();
+        CHECK(epd_last_frame_hash == epd_frame_hash && !bus.nss);
+    }
+    puts("SSD16xx release failure, SPI3 recovery, and independent SPI2 passed");
+    return EXIT_SUCCESS;
+}
+#endif
+
 int main(void)
 {
-#ifdef NSS_CASE
+#if defined(DISPLAY_CASE)
+    return test_display();
+#elif defined(NSS_CASE)
     return test_nss();
 #else
     return test_spim();

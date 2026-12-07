@@ -239,3 +239,9 @@ int zp_hw_cad_recover(const struct device *dev, const struct zp_hw_cad_ops *ops)
                  ZP_DIAG_CONFIG, 0, zp_zephyr_now_us(), result);
     return result;
 }
+
+void zp_hw_lr1110_reset_seen(uint8_t reset)
+{
+    /* A positive CONFIG recovery cause carries the raw LR1110 ResetStatus. */
+    zp_diag_note(ZP_DIAG_RECOVERY, ZP_DIAG_CONFIG, 0, zp_zephyr_now_us(), reset);
+}

@@ -27,8 +27,11 @@ def unit(path, names):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("west", type=Path, help="Patched, built scratch West tree")
-    parser.add_argument("case", choices=["lr1110", "lr1110-routing", "spim", "spim-nss", "cad"])
+    chip_cases = ("lr1110-command", "lr1110-clear", "lr1110-reset")
+    parser.add_argument("case", choices=["lr1110", "lr1110-routing", *chip_cases,
+                                         "spim", "spim-nss", "spim-display", "cad"])
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3])
+    parser.add_argument("--sanitizers", action="store_true")
     parser.add_argument("--ticks", type=int, choices=[10000, 32768], default=10000)
     args = parser.parse_args()
     fixture_dir = Path(__file__).parent / "pinned"
@@ -36,14 +39,33 @@ def main():
     fixture = (fixture_dir / f"{fixture_name}.c").read_text()
     if args.case == "lr1110-routing":
         fixture = "#define ROUTING_CASE\n" + fixture
+    elif args.case in chip_cases:
+        fixture = (f"#define CHIP_CASE 1\n#define RESET_CASE {int(args.case.endswith('reset'))}\n"
+                   f"#define CLEAR_CASE {int(args.case.endswith('clear'))}\n" + fixture)
+    elif args.case == "spim-display":
+        fixture = "#define DISPLAY_CASE\n" + fixture
     elif args.case == "spim-nss":
         fixture = "#define NSS_CASE\n" + fixture
     radio = args.repo / "integration/zephyr/hardware"
     zephyr = args.west / "zephyr"
 
     if fixture_name == "lr1110":
-        source = unit(zephyr / "drivers/lora/lr11xx/lr11xx_lora.c", [
-            "lr11xx_status", "lr11xx_block_rx?", "lr11xx_route_dio1?", "lr11xx_apply_modem_config",
+        driver = zephyr / "drivers/lora/lr11xx"
+        chip_case = args.case in chip_cases
+        source = ""
+        if chip_case:
+            hal = driver / "lr11xx_hal_zephyr.c"
+            source += unit(hal, ["lr11xx_spi_transfer?", "lr11xx_check_write?", "lr11xx_hal_write",
+                                 "lr11xx_hal_direct_read"])
+            vendor = (args.west / "modules/lib/lora-basics-modem/lbm_lib/smtc_modem_core"
+                      / "radio_drivers/lr11xx_driver/src/lr11xx_system.c")
+            source += unit(vendor, ["lr11xx_system_clear_reset_status_info",
+                                    "lr11xx_system_set_standby", "lr11xx_system_set_dio_irq_params",
+                                    "lr11xx_system_clear_irq_status"])
+        source += unit(driver / "lr11xx_lora.c", [
+            "lr11xx_status", "lr11xx_status_ok?", "lr11xx_read_status?", "lr11xx_config_write?",
+            "lr11xx_ack_reset?", "lr11xx_ack_current_reset?", "lr11xx_block_rx?", "lr11xx_clear_irq?",
+            "lr11xx_route_dio1?", "lr11xx_apply_modem_config",
             "lr11xx_rx_prepare", "lr11xx_stop", "lr11xx_zc_irq_clear", "lr11xx_candidate_disarm?",
             "lr11xx_candidate_fence", "lr11xx_candidate_read_irq?",
             "lr11xx_candidate_verify_standby?", "lr11xx_rx_enter_standby",
@@ -51,8 +73,11 @@ def main():
             "lr11xx_zc_cad_rx_arm",
         ])
         source = unit(radio / "cad.c", ["zp_hw_dio_arm?"]) + source
-        if args.case == "lr1110-routing":
-            source += unit(zephyr / "drivers/lora/lr11xx/lr11xx_lora.c", ["lr11xx_apply_config"])
+        if chip_case and "static int lr11xx_config_recover(" in (driver / "lr11xx_lora.c").read_text():
+            fixture = "#define CHECKED_RECOVERY 1\n" + fixture
+            source += unit(driver / "lr11xx_lora.c", ["lr11xx_hardware_reset", "lr11xx_hw_init", "lr11xx_config_recover"])
+        if args.case != "lr1110":
+            source += unit(driver / "lr11xx_lora.c", ["lr11xx_apply_config"])
             source += unit(radio / "cad.c", ["zp_hw_cad_recover"])
             source += unit(zephyr / "drivers/lora/native/common/lora_radio.c",
                            ["lora_radio_configure"])
@@ -71,9 +96,14 @@ def main():
             source += "".join(re.findall(r"^#define LR11XX_(?:STAT1|CMD_STATUS|READ_ATTEMPTS).*\n",
                                          hal.read_text(), re.MULTILINE))
             source += unit(hal, [
-                "check_device_ready", "lr11xx_spi_transfer?", "lr11xx_hal_write",
+                "check_device_ready", "lr11xx_spi_transfer?", "lr11xx_check_write?", "lr11xx_hal_write",
                 "lr11xx_hal_read", "lr11xx_hal_direct_read", "lr11xx_hal_abort_blocking_cmd",
             ])
+        elif args.case == "spim-display":
+            source += unit(zephyr / "drivers/mipi_dbi/mipi_dbi_spi.c", ["mipi_dbi_spi_release"])
+            source += unit(zephyr / "include/zephyr/drivers/mipi_dbi.h", ["mipi_dbi_release"])
+            source += unit(zephyr / "drivers/display/ssd16xx.c", ["ssd16xx_write_cmd"])
+            source += unit(args.west / "zephcore/helpers/ui/display.c", ["mc_display_finalize"])
     else:
         header = (radio / "cad.h").read_text()
         source = re.sub(r"^#include .*\n", "", header, flags=re.MULTILINE)
@@ -84,7 +114,9 @@ def main():
         test = Path(directory) / "test.c"
         executable = test.with_suffix("")
         test.write_text(fixture.replace("/* DRIVER SOURCE */", source))
-        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+        sanitizer_flags = ["-g", "-fno-pie", "-no-pie", "-fsanitize=address,undefined"] \
+            if args.sanitizers else []
+        subprocess.run(["cc", *sanitizer_flags, "-std=c11", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-parameter", "-Wno-unused-function", "-Wno-unused-variable",
                         "-I", str(fixture_dir.parent.parent), f"-DCONFIG_SYS_CLOCK_TICKS_PER_SEC={args.ticks}",
                         str(test), "-o", str(executable)], check=True)

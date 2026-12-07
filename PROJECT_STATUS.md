@@ -4,6 +4,21 @@ Stand 7. Dezember 2026. **Der Offline-Adapter ist unabhängig nachgeprüft und f
 
 ## Phase 2 – Native SPI-/DIO-Anbindung
 
+Auf `codex/phase2-hardware-binding` steht die Nacharbeit zur unabhängigen Review von `7373fbfc4b5eb3f0a48751c3d44ef339091d9b2e`. Der LR1110 verlangt Chipbestätigung für DIO1-Routing und IRQ-Clear, propagiert Fehler in alle drei RX-Pfade und gibt RX/CAD erst nach geprüfter Recovery und Konfiguration wieder frei. Die Resetursache wird vor der expliziten Quittierung gesichert. Beim M1 gibt SSD16xx NSS-Freigabefehler weiter. Die E-Paper-Oberfläche übernimmt den Bildhash erst nach erfolgreichem Refresh. [ADR](docs/adr/0009-phase2-hardware-binding.md) · [Hardwareabnahmeplan](docs/phase2-zephyr/HARDWARE_REVIEW.md)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Review-Reproduktionen | Vier gezielte Läufe zu drei Befunden schlagen auf `7373fbf` an den erwarteten Assertions fehl. Auf der Korrektur bestehen alle zehn nativen Läufe regulär und mit ASan/UBSan, einschließlich CAD bei beiden Tickraten. |
+| ZephPacket-Host | Release 7/7 und ASan/UBSan 7/7 CTest mit `-Werror`. Separater Bibliotheksbuild bestanden. Kein CTest übersprungen. LeakSanitizer deaktiviert. |
+| Zephyr-Simulator | 21/21 je Lauf bei 10.000 Ticks/s in MeshCore-only und Dual, regulär und mit ASan/UBSan. Bei 32.768 Ticks/s zusätzlich 7/7 native CAD-Fälle mit 14 abgewählten älteren Fällen. |
+| MeshCore-Regression | 47 Manifeste ohne Fehler, 268/268 originale ZInkCore-Hostfälle, 270/270 mit RX-Replay sowie 12/12 gespeicherte 0A-Image-Hashes. |
+| Companion-Builds | 16/16 Varianten für M1, T1000-E, Heltec BLE und Heltec Wi-Fi, beide Profile und beide Ring-Modi. [Ressourcen und ELF-Nachweise](docs/RESOURCE_BUDGET.md#nachprüfung-von-7373fbf) |
+| Gerätegrenze | Die RX-/CAD-only-Abnahme bleibt bis zur unabhängigen Review gesperrt. Physischer LoRa-TX bleibt gesperrt. Diese Nacharbeit lief vollständig offline. |
+
+`AGENTS.md` hält die LR1110-Status- und Recovery-Regeln sowie die M1-Displayfehlerweitergabe dauerhaft fest. [Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-7373fbf)
+
+### Historischer Prüfstand zur Review von ec07e21
+
 Die Nacharbeit zu `ec07e217cae7e7e3c507587fbecd362af46d46b5` steht auf `codex/phase2-hardware-binding` zur unabhängigen Nachprüfung. Der LR1110 verlangt bestätigtes DIO1-Routing und eine geprüfte GPIO-Flanke für Dauer-RX, Duty-Cycle-RX und begrenztes Folge-RX. Fehler sperren den Kandidaten bis zur Wiederherstellung und erneuten Konfiguration. Der nRF-SPIM-Pfad kontrolliert treiber- und HAL-gesteuertes NSS unter Busbesitz und sperrt weitere Transfers bei fehlgeschlagener Deassertion. [ADR](docs/adr/0009-phase2-hardware-binding.md) · [Hardwareabnahmeplan](docs/phase2-zephyr/HARDWARE_REVIEW.md)
 
 | Prüfung | Ergebnis |

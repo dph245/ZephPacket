@@ -9,6 +9,9 @@
 #define K_FOREVER 0
 #define ARG_UNUSED(x) (void)(x)
 #define LOG_WRN(...) ((void)0)
+#define LOG_INF(...) ((void)0)
+#define LOG_DBG(...) ((void)0)
+#define LOG_ERR(...) ((void)0)
 #define CLAMP(x, lo, hi) ((x) < (lo) ? (lo) : (x) > (hi) ? (hi) : (x))
 #define GPIO_INT_DISABLE 0
 #define GPIO_INT_EDGE_RISING 1
@@ -18,15 +21,33 @@
 #define LR11XX_SYSTEM_STANDBY_CFG_RC 0
 #define LR11XX_SYSTEM_CMD_STATUS_OK 2
 #define LR11XX_SYSTEM_CMD_STATUS_DATA 3
-#define LR11XX_SYSTEM_CHIP_MODE_RX 5
+#define LR11XX_SYSTEM_CHIP_MODE_RX 4
 #define LR11XX_STATUS_OK 0
 #define LR11XX_STATUS_ERROR 1
 #define LR11XX_HAL_STATUS_OK 0
+#define LR11XX_HAL_STATUS_ERROR 1
 #define LR11XX_RADIO_RX_DUTY_CYCLE_MODE_RX 0
-enum lora_radio_op { LORA_RADIO_OP_RX, LORA_RADIO_OP_CONFIG };
+enum lora_radio_op { LORA_RADIO_OP_NONE, LORA_RADIO_OP_RX, LORA_RADIO_OP_RX_DUTY_CYCLE, LORA_RADIO_OP_CONFIG };
 struct gpio_dt_spec { int unused; };
 
-struct lr11xx_config { int pa_duty_cycle, pa_hp_sel; };
+struct lr11xx_config {
+    int pa_duty_cycle, pa_hp_sel, tcxo_voltage_mv;
+    unsigned rfswitch_enable, rfswitch_standby, rfswitch_rx;
+    unsigned rfswitch_tx, rfswitch_tx_hp, rfswitch_gnss;
+    bool rx_boosted;
+};
+struct spi_config { int unused; };
+struct spi_buf { void *buf; size_t len; };
+struct spi_buf_set { const struct spi_buf *buffers; size_t count; };
+struct lr11xx_hal_context {
+    struct gpio_dt_spec dio1, nss;
+    const struct device *spi_dev;
+    struct spi_config spi_cfg;
+    bool radio_is_sleeping;
+};
+typedef int lr11xx_hal_status_t;
+typedef uint32_t lr11xx_system_irq_mask_t;
+typedef int lr11xx_system_standby_cfg_t;
 struct lora_modem_config {
     unsigned frequency, datarate, bandwidth, coding_rate, preamble_len, tx_power;
     bool packet_crc_disable, iq_inverted, public_network;
@@ -38,22 +59,25 @@ struct zp_hw_cad_ops {
     int (*disarm)(const struct device *);
     int (*verify_standby)(const struct device *);
     int (*fence)(const struct device *);
+    int (*config_recover)(const struct device *);
 };
 struct lora_radio_zc_ops { struct zp_hw_cad_ops candidate_cad; };
 struct lora_radio_zc {
     const struct lora_radio_zc_ops *ops;
     bool candidate_locked;
 };
-struct lora_radio_data { bool configured; int lock; };
+struct lora_radio_data { bool configured, irq_stale; int lock; enum lora_radio_op op; };
 typedef int (*lora_radio_config_fn)(const struct device *, const void *);
 #define LORA_RADIO_ZC(dev) (&((struct lr11xx_data *)(dev)->data)->zc)
 
 struct lr11xx_data {
     struct lora_radio_data common;
     struct lora_radio_zc zc;
-    struct { struct gpio_dt_spec dio1; } hal_ctx;
+    struct lr11xx_hal_context hal_ctx;
     struct lora_modem_config modem_cfg;
     bool in_standby, dio1_routed, rx_boost_enabled, rx_boost_applied;
+    bool candidate_reset_pending, drive_dio_in_sleep, hw_initialized;
+    uint8_t last_reset_status;
 };
 struct device { void *data; const void *config; };
 typedef int lr11xx_status_t;
@@ -65,6 +89,10 @@ static struct {
     unsigned commands, delivered;
     bool route, fail_route, fail_standby, force_reentry;
     unsigned route_writes, standby_commands, calibrations;
+    unsigned reject_opcode, reject_status, command_status, reset_status;
+    unsigned status_reads, reset_clears, failed_get_status, board_settings;
+    bool board_failed, waiting_for_busy, hw_reset_allowed;
+    unsigned observed_reset;
 
 } radio;
 
@@ -81,6 +109,13 @@ static int gpio_pin_interrupt_configure_dt(const struct gpio_dt_spec *gpio, int 
     return 0;
 }
 static int gpio_pin_get_dt(const struct gpio_dt_spec *gpio) { return radio.pending; }
+static uint32_t sys_get_be32(const uint8_t *bytes)
+{
+    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
+        ((uint32_t)bytes[2] << 8) | bytes[3];
+}
+
+#ifndef CHIP_CASE
 static int lr11xx_system_clear_irq_status(void *ctx, uint32_t mask)
 {
     if (radio.fail_clear)
@@ -96,13 +131,98 @@ static int lr11xx_system_set_standby(void *ctx, int mode)
     radio.receiving = false;
     return 0;
 }
-static uint32_t sys_get_be32(const uint8_t *bytes) { return 0; }
 static int lr11xx_hal_direct_read(void *ctx, uint8_t *bytes, uint32_t length)
 {
     bytes[0] = 4;
-    bytes[1] = radio.receiving ? 10 : 2;
+    bytes[1] = radio.receiving ? 8 : 2;
+    memset(bytes + 2, 0, length - 2);
     return 0;
 }
+static int lr11xx_system_clear_reset_status_info(void *ctx) { return 0; }
+#else
+enum {
+    LR11XX_SYSTEM_GET_STATUS_OC = 0x0100,
+    LR11XX_SYSTEM_SET_STANDBY_OC = 0x011c,
+    LR11XX_SYSTEM_SET_STANDBY_CMD_LENGTH = 3,
+    LR11XX_SYSTEM_SET_DIO_IRQ_PARAMS_CMD_LENGTH = 10,
+    LR11XX_SYSTEM_SET_DIOIRQPARAMS_OC = 0x0113,
+    LR11XX_SYSTEM_CLEAR_IRQ_CMD_LENGTH = 6,
+    LR11XX_SYSTEM_CLEAR_IRQ_OC = 0x0114,
+};
+
+static int chip_transfer(const struct spi_buf_set *tx, const struct spi_buf_set *rx)
+{
+    unsigned opcode = 0;
+    if (tx && tx->buffers[0].len >= 2) {
+        const uint8_t *bytes = tx->buffers[0].buf;
+        opcode = ((unsigned)bytes[0] << 8) | bytes[1];
+    }
+    if (rx) {
+        const struct spi_buf *buf = rx->buffers;
+        uint8_t *bytes = buf->buf;
+        if (opcode != 0 || radio.waiting_for_busy)
+            abort();
+        memset(bytes, 0, buf->len);
+        bytes[0] = (uint8_t)(radio.command_status << 1);
+        bytes[1] = (uint8_t)((radio.reset_status << 4) | (radio.receiving ? 9 : 3));
+        ++radio.status_reads;
+        return 0;
+    }
+    /* Every write reaches the chip over successful SPI and BUSY completion.
+     * Command-phase bytes describe the previous command and are ignored here. */
+    radio.waiting_for_busy = true;
+    radio.command_status = 2;
+    if (opcode == radio.reject_opcode) {
+        radio.command_status = radio.reject_status;
+        return 0;
+    }
+    switch (opcode) {
+    case LR11XX_SYSTEM_SET_DIOIRQPARAMS_OC:
+        radio.route = true;
+        break;
+    case LR11XX_SYSTEM_CLEAR_IRQ_OC:
+        radio.pending = false;
+        break;
+    case LR11XX_SYSTEM_SET_STANDBY_OC:
+        radio.receiving = false;
+        break;
+    case LR11XX_SYSTEM_GET_STATUS_OC:
+        if (tx->buffers[0].len != 6)
+            abort();
+        if (radio.failed_get_status) {
+            --radio.failed_get_status;
+            radio.command_status = 1;
+        } else {
+            ++radio.reset_clears;
+            radio.reset_status = 0;
+        }
+        break;
+    }
+    return 0;
+}
+static int zp_nrfx_spim_manual_nss(const struct device *dev, const struct spi_config *cfg,
+                                 const struct gpio_dt_spec *gpio, const struct spi_buf_set *tx,
+                                 const struct spi_buf_set *rx)
+{
+    return chip_transfer(tx, rx);
+}
+static int spi_write(const struct device *dev, const struct spi_config *cfg,
+                     const struct spi_buf_set *tx) { return chip_transfer(tx, NULL); }
+static int spi_read(const struct device *dev, const struct spi_config *cfg,
+                    const struct spi_buf_set *rx) { return chip_transfer(NULL, rx); }
+static int check_device_ready(struct lr11xx_hal_context *ctx) { return LR11XX_HAL_STATUS_OK; }
+static int wait_on_busy(struct lr11xx_hal_context *ctx)
+{
+    radio.waiting_for_busy = false;
+    return LR11XX_HAL_STATUS_OK;
+}
+static void k_busy_wait(unsigned us) {}
+static void zp_hw_io_error(int cause, bool busy) {}
+static void zp_hw_refuse_tx(void) {}
+static bool zp_hw_mark_trigger(const struct device *dev) { return false; }
+static bool zp_hw_cad_command_allowed(const struct device *dev) { return false; }
+static void zp_hw_mark_command_done(const struct device *dev) {}
+#endif
 static int lr11xx_system_get_status(void *ctx, lr11xx_system_stat1_t *s1,
                                     lr11xx_system_stat2_t *s2, void *unused)
 {
@@ -137,6 +257,7 @@ static void lr11xx_radio_set_lora_sync_word(void *ctx, int word) {}
 static void lr11xx_radio_set_pa_cfg(void *ctx, const lr11xx_radio_pa_cfg_t *pa) {}
 static void lr11xx_radio_set_tx_params(void *ctx, int power, int ramp) {}
 static void lr11xx_radio_cfg_rx_boosted(void *ctx, bool enabled) {}
+#ifndef CHIP_CASE
 static int lr11xx_system_set_dio_irq_params(void *ctx, uint32_t first, uint32_t second)
 {
     ++radio.route_writes;
@@ -146,6 +267,8 @@ static int lr11xx_system_set_dio_irq_params(void *ctx, uint32_t first, uint32_t 
     radio.route = (first & LR11XX_SYSTEM_IRQ_RX_DONE) != 0;
     return 0;
 }
+
+#endif
 
 static void lora_radio_zc_rx_reset(const struct device *dev) {}
 static uint32_t zc_lora_ms_to_steps24(uint32_t ms, uint32_t ticks) { return 100; }
@@ -171,10 +294,80 @@ static int lr11xx_system_calibrate_image_in_mhz(void *ctx, int lo, int hi)
     ++radio.calibrations;
     return 0;
 }
+#ifdef CHECKED_RECOVERY
+typedef struct { unsigned hw, type, fw; } lr11xx_system_version_t;
+typedef struct { unsigned enable, standby, rx, tx, tx_hp, tx_hf, gnss, wifi; }
+    lr11xx_system_rfswitch_cfg_t;
+enum { LR11XX_TYPE_LR1110 = 1, LR11XX_MIN_FW_SYNC_WORD = 0x300,
+       LR11XX_MIN_FW_DRIVE_DIO = 0x300, LR11XX_SYSTEM_REG_MODE_DCDC,
+       LR11XX_RADIO_FALLBACK_STDBY_RC, LR11XX_RADIO_PKT_TYPE_LORA };
+static void k_msleep(int delay) {}
+static int lr11xx_hal_reset(void *ctx)
+{
+    if (!radio.hw_reset_allowed)
+        abort(); /* Explicit config recovery must not reset again. */
+    radio.reset_status = 2;
+    radio.command_status = 2;
+    return 0;
+}
+static int lr11xx_system_get_version(void *ctx, lr11xx_system_version_t *ver)
+{
+    *ver = (lr11xx_system_version_t){.type = LR11XX_TYPE_LR1110, .fw = 0x400};
+    return 0;
+}
+static int lr11xx_system_get_errors(void *ctx, uint16_t *errors) { *errors = 0; return 0; }
+static int lr11xx_system_clear_errors(void *ctx) { return 0; }
+static int get_tcxo_voltage(int v) { return v; }
+static unsigned lr11xx_tcxo_steps(const struct lr11xx_config *cfg) { return 0; }
+static int lr11xx_system_set_tcxo_mode(void *ctx, int v, unsigned ticks) { return 0; }
+static int lr11xx_system_set_reg_mode(void *ctx, int mode)
+{
+    ++radio.board_settings;
+    radio.command_status = radio.board_failed ? 1 : 2;
+    return 0;
+}
+static int lr11xx_system_set_dio_as_rf_switch(void *ctx, const lr11xx_system_rfswitch_cfg_t *cfg)
+{
+    return 0;
+}
+static void lr11xx_apply_dio_sleep_drive(struct lr11xx_data *data) {}
+static int lr11xx_system_calibrate(void *ctx, int mask) { return 0; }
+static int lr11xx_radio_set_rx_tx_fallback_mode(void *ctx, int mode) { return 0; }
+static int lr11xx_radio_set_pkt_type(void *ctx, int mode) { return 0; }
+static void lr11xx_hal_enable_dio1_irq(void *ctx) { abort(); }
+#endif
+
+static bool op_is_rx(enum lora_radio_op op)
+{
+    return op == LORA_RADIO_OP_RX || op == LORA_RADIO_OP_RX_DUTY_CYCLE;
+}
+static void lora_radio_op_abort(const struct device *dev, int status)
+{
+    struct lr11xx_data *data = dev->data;
+    data->common.op = LORA_RADIO_OP_NONE;
+}
+static void zp_hw_lr1110_reset_seen(uint8_t reset)
+{
+    if (reset != radio.reset_status)
+        abort();
+    radio.observed_reset = reset;
+}
+
 static void k_mutex_lock(int *lock, int timeout) {}
 static void k_mutex_unlock(int *lock) {}
-static int lora_radio_op_begin(const struct device *dev, enum lora_radio_op op) { return 0; }
-static void lora_radio_op_end(const struct device *dev, int status) {}
+static int lora_radio_op_begin(const struct device *dev, enum lora_radio_op op)
+{
+    struct lr11xx_data *data = dev->data;
+    if (data->common.op != LORA_RADIO_OP_NONE)
+        return -EBUSY;
+    data->common.op = op;
+    return 0;
+}
+static void lora_radio_op_end(const struct device *dev, int status)
+{
+    struct lr11xx_data *data = dev->data;
+    data->common.op = LORA_RADIO_OP_NONE;
+}
 static void zp_diag_note(int event, int op, unsigned id, uint64_t time, int result) {}
 static uint64_t zp_zephyr_now_us(void) { return 0; }
 enum { ZP_DIAG_LOCKED, ZP_DIAG_RECOVERY, ZP_DIAG_CONFIG };
@@ -298,9 +491,117 @@ static int test_routing(void)
 
 #endif
 
+#ifdef CHIP_CASE
+static int chip_standby(const struct device *dev)
+{
+    return lr11xx_stop(dev, LORA_RADIO_OP_RX);
+}
+
+static const struct lora_radio_zc_ops chip_ops = {
+    .candidate_cad = {
+        .standby = chip_standby,
+        .disarm = lr11xx_candidate_disarm,
+        .verify_standby = lr11xx_candidate_verify_standby,
+        .fence = lr11xx_candidate_fence,
+#ifdef CHECKED_RECOVERY
+        .config_recover = lr11xx_config_recover,
+#endif
+    },
+};
+static const struct lr11xx_config chip_cfg;
+static const struct lora_modem_config modem_cfg = {.frequency = 869000000};
+
+static int rx_start_mode(const struct device *dev, unsigned mode)
+{
+    if (mode == 0)
+        return lr11xx_rx_start(dev, 0);
+    if (mode == 1)
+        return lr11xx_rx_duty_cycle_start(dev, 128000, 32000);
+    return lr11xx_zc_cad_rx_arm(dev);
+}
+
+static int test_commands(void)
+{
+    const unsigned opcode = CLEAR_CASE ? LR11XX_SYSTEM_CLEAR_IRQ_OC : LR11XX_SYSTEM_SET_DIOIRQPARAMS_OC;
+    const unsigned failures[] = {1, 0, 3, 6}; /* PERR, FAIL, DAT, RFU */
+    for (unsigned fault = 0; fault < sizeof(failures) / sizeof(failures[0]); ++fault) {
+        for (unsigned mode = 0; mode < 3; ++mode) {
+            struct lr11xx_data data = {
+                .common.configured = true, .zc.ops = &chip_ops, .in_standby = true,
+            };
+            const struct device dev = {&data, &chip_cfg};
+            memset(&radio, 0, sizeof(radio));
+            radio.command_status = 2;
+            radio.reject_opcode = opcode;
+            radio.reject_status = failures[fault];
+            /* Clear rejection remains observable even when DIO was already low. */
+            data.dio1_routed = radio.route = CLEAR_CASE;
+            CHECK(rx_start_mode(&dev, mode) == -EIO);
+            CHECK(radio.status_reads > 0 && radio.commands == 0 && !radio.armed);
+            CHECK(data.zc.candidate_locked && !data.common.configured);
+            radio.reject_opcode = 0xffff;
+            CHECK(rx_start_mode(&dev, mode) == -EIO);
+            CHECK(lora_radio_configure(&dev, lr11xx_apply_config, &modem_cfg) == 0);
+            CHECK(rx_start_mode(&dev, mode) == 0);
+        }
+    }
+    puts("LR1110 command rejection after successful SPI, three RX paths and recovery passed");
+    return EXIT_SUCCESS;
+}
+
+static int test_reset(void)
+{
+    struct lr11xx_data data = {.zc.ops = &chip_ops, .zc.candidate_locked = true,
+                               .common.irq_stale = true};
+    const struct device dev = {&data, &chip_cfg};
+    radio.command_status = 2;
+    radio.reset_status = 4;
+    radio.reject_opcode = LR11XX_SYSTEM_SET_STANDBY_OC;
+    radio.reject_status = 1;
+    CHECK(lora_radio_configure(&dev, lr11xx_apply_config, &modem_cfg) == -EIO);
+    CHECK(data.zc.candidate_locked && radio.reset_status == 4 && !radio.calibrations);
+
+    radio.reject_opcode = 0xffff;
+    radio.failed_get_status = 1;
+    CHECK(lora_radio_configure(&dev, lr11xx_apply_config, &modem_cfg) == -EIO);
+    CHECK(data.zc.candidate_locked && radio.reset_status == 4 && !radio.calibrations);
+    CHECK(rx_start_mode(&dev, 0) == -EIO);
+
+    radio.board_failed = true;
+    CHECK(lora_radio_configure(&dev, lr11xx_apply_config, &modem_cfg) == -EIO);
+    CHECK(radio.reset_clears == 1);
+    CHECK(data.last_reset_status == 4 && radio.observed_reset == 4);
+    CHECK(data.zc.candidate_locked && !data.common.configured && !radio.calibrations);
+    CHECK(radio.reset_status == 0 && radio.board_settings == 1);
+
+    radio.board_failed = false;
+    CHECK(lora_radio_configure(&dev, lr11xx_apply_config, &modem_cfg) == 0);
+    CHECK(radio.reset_clears == 1 && radio.board_settings == 2 && radio.calibrations == 1);
+    CHECK(data.common.configured && !data.zc.candidate_locked && !data.common.irq_stale);
+    CHECK(rx_start_mode(&dev, 1) == 0 && radio.delivered == 1);
+#ifdef CHECKED_RECOVERY
+    memset(&radio, 0, sizeof(radio));
+    radio.hw_reset_allowed = true;
+    radio.reject_opcode = LR11XX_SYSTEM_CLEAR_IRQ_OC;
+    radio.reject_status = 1;
+    CHECK(lr11xx_hardware_reset(&data, &chip_cfg) == -EIO);
+    CHECK(radio.reset_status == 0 && data.candidate_reset_pending);
+    CHECK(data.zc.candidate_locked && !data.common.configured);
+    radio.hw_reset_allowed = false;
+    radio.reject_opcode = 0xffff;
+    CHECK(lora_radio_configure(&dev, lr11xx_apply_config, &modem_cfg) == 0);
+    CHECK(radio.board_settings == 2 && !data.candidate_reset_pending);
+#endif
+    puts("LR1110 explicit reset acknowledgement, repeated recovery and reconfiguration passed");
+    return EXIT_SUCCESS;
+}
+#endif
+
 int main(void)
 {
-#ifdef ROUTING_CASE
+#if defined(CHIP_CASE)
+    return RESET_CASE ? test_reset() : test_commands();
+#elif defined(ROUTING_CASE)
     return test_routing();
 #else
     return test_rearm();
