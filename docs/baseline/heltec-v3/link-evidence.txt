@@ -1,0 +1,183 @@
+zephyr|zephyr|add26c03d61f469481fefca6256da82a3aff831a
+cmsis|modules/hal/cmsis|512cc7e895e8491696b61f7ba8066b4a182569b8
+cmsis_6|modules/hal/cmsis_6|1c1840af7a7e757d6e2fec3ddb0e5ce0dfcc93c8
+hal_espressif|modules/hal/espressif|fbedea549fe9ca468af44588771ed257c2dbc6f1
+hal_nordic|modules/hal/nordic|ab12c8b987bc0d4f28c14338891c1657490c24cb
+hal_xtensa|modules/hal/xtensa|60224c27bed1466287f0246ac04c902b92331c29
+littlefs|modules/fs/littlefs|e9a8638fc228e43a3156ed3ac602229af3e3c1d5
+lora-basics-modem|modules/lib/lora-basics-modem|a8ddc544043e72807cf7db532478e1dda734ae7c
+loramac-node|modules/lib/loramac-node|874544f2a8a0212a0cc12e5eea51a024fd3d93d1
+mbedtls|modules/crypto/mbedtls|cc903e945cd1416213978f441704d4e066ca3bd7
+mcuboot|bootloader/mcuboot|4ad66c8fcea2bb80156274d25df0d239e2142d02
+picolibc|modules/lib/picolibc|01254932e8e81085817ed61fd858648584ffe37c
+segger|modules/debug/segger|50892fdbcf2f570e67baa72b8894a66b16946f72
+tf-psa-crypto|modules/crypto/tf-psa-crypto|06810b5a216a48371c9b404653902ac28b32cc0a
+tf-psa-crypto-drivers|modules/crypto/tf-psa-crypto-drivers|edb74a92e602cd21a218836aff41a0600229978c
+zcbor|modules/lib/zcbor|9164bd18dcd88ff9d9ef98279501fc1093571017
+
+[build-heltec-v3-companion]
+           FLASH:     1026500 B    8388480 B     12.24%
+     iram0_0_seg:       93768 B     397056 B     23.62%
+     dram0_0_seg:      379808 B     380672 B     99.77%
+CONFIG_BT=y
+CONFIG_ESP32_SW_COEXIST_ENABLE=y
+CONFIG_HEAP_MEM_POOL_SIZE=73728
+CONFIG_BT_ESP32=y
+CONFIG_UART_CONSOLE=y
+CONFIG_WIFI=y
+CONFIG_WIFI_ESP32=y
+CONFIG_NETWORKING=y
+# CONFIG_USB_DEVICE_STACK_NEXT is not set
+CONFIG_ZEPHCORE_ROLE_COMPANION=y
+# CONFIG_ZEPHCORE_COMPANION_SERIAL is not set
+CONFIG_ZEPHCORE_MAX_CONTACTS=120
+CONFIG_ZEPHCORE_OFFLINE_QUEUE_SIZE=256
+CONFIG_ZEPHCORE_TRANSPORT_TCP=y
+CONFIG_ZEPHCORE_TCP_PORT=5000
+CONFIG_ZEPHCORE_COMPANION_WIFI=y
+
+App-DTS and MCUboot-DTS slot assignments
+zephcore
+					slot0_partition: partition@10000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-0";
+						reg = < 0x10000 0x3c6000 >;
+--
+					slot1_partition: partition@3d6000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-1";
+						reg = < 0x3d6000 0x3c6000 >;
+mcuboot
+					slot0_partition: partition@10000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-0";
+						reg = < 0x10000 0x3c6000 >;
+--
+					slot1_partition: partition@3d6000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-1";
+						reg = < 0x3d6000 0x3c6000 >;
+
+App ELF defined symbols
+3fcc7bf0 00012af0 b companion_mesh
+4203bc3c 00000110 T bt_enable
+4202e160 00000295 T esp_bt_controller_init
+4202ed6c 000000b0 T esp_wifi_init
+3fcab668 00012054 B kheap__system_heap
+42021450 0000002a T tcp_companion_init
+42020c24 00000058 T zephcore_ble_init
+
+App map, first nonzero placed section per selected object/library
+ .iram1.5       0x40378ea0       0x7e modules/hal/espressif/zephyr/blobs/lib/esp32s3/libbtdm_app.a(arch_main.o)
+ .data.bt_dev   0x3fc9b240      0x180 zephyr/subsys/bluetooth/host/libsubsys__bluetooth__host.a(hci_core.c.obj)
+                0x3fc9b6a4       0x10 app/libapp.a(TcpCompanionTransport.c.obj)
+                0x3fc9c01c       0x10 zephyr/subsys/net/ip/libsubsys__net__ip.a(net_mgmt.c.obj)
+                0x3fc9c340       0xd4 modules/hal/espressif/zephyr/blobs/lib/esp32s3/libnet80211.a(ieee80211_phy.o)
+
+[build-heltec-v3-ble]
+           FLASH:      654036 B    8388480 B      7.80%
+     iram0_0_seg:         89 KB     397056 B     22.95%
+                   91136 B = 0x4038a400 (.iram0.text_end end) - 0x40374000 (region origin)
+     dram0_0_seg:      292440 B     380672 B     76.82%
+CONFIG_BT=y
+# CONFIG_ESP32_SW_COEXIST_ENABLE is not set
+CONFIG_HEAP_MEM_POOL_SIZE=45056
+CONFIG_BT_ESP32=y
+CONFIG_UART_CONSOLE=y
+# CONFIG_WIFI is not set
+# CONFIG_NETWORKING is not set
+# CONFIG_USB_DEVICE_STACK_NEXT is not set
+CONFIG_ZEPHCORE_ROLE_COMPANION=y
+# CONFIG_ZEPHCORE_COMPANION_SERIAL is not set
+CONFIG_ZEPHCORE_MAX_CONTACTS=120
+CONFIG_ZEPHCORE_OFFLINE_QUEUE_SIZE=256
+# CONFIG_ZEPHCORE_TRANSPORT_TCP is not set
+
+App-DTS and MCUboot-DTS slot assignments
+zephcore
+					slot0_partition: partition@10000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-0";
+						reg = < 0x10000 0x3c6000 >;
+--
+					slot1_partition: partition@3d6000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-1";
+						reg = < 0x3d6000 0x3c6000 >;
+mcuboot
+					slot0_partition: partition@10000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-0";
+						reg = < 0x10000 0x3c6000 >;
+--
+					slot1_partition: partition@3d6000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-1";
+						reg = < 0x3d6000 0x3c6000 >;
+
+App ELF defined symbols
+3fcb6810 00012af0 b companion_mesh
+42029f74 00000110 T bt_enable
+42026970 00000285 T esp_bt_controller_init
+3fca5628 0000b054 B kheap__system_heap
+4201a4f4 00000058 T zephcore_ble_init
+
+App map, first nonzero placed section per selected object/library
+ .iram1.5       0x40378924       0x7e modules/hal/espressif/zephyr/blobs/lib/esp32s3/libbtdm_app.a(arch_main.o)
+ .data.bt_dev   0x3fc9a7c0      0x180 zephyr/subsys/bluetooth/host/libsubsys__bluetooth__host.a(hci_core.c.obj)
+
+The BLE map lists a LOAD for the HAL's libnet80211.a, with zero placed sections from it.
+
+[build-heltec-v3-wifi]
+           FLASH:      879348 B    8388480 B     10.48%
+     iram0_0_seg:       71868 B     397056 B     18.10%
+     dram0_0_seg:      333000 B     380672 B     87.48%
+# CONFIG_BT is not set
+# CONFIG_ESP32_SW_COEXIST_ENABLE is not set
+CONFIG_HEAP_MEM_POOL_SIZE=73728
+CONFIG_UART_CONSOLE=y
+CONFIG_WIFI=y
+CONFIG_WIFI_ESP32=y
+CONFIG_NETWORKING=y
+# CONFIG_USB_DEVICE_STACK_NEXT is not set
+CONFIG_ZEPHCORE_ROLE_COMPANION=y
+CONFIG_ZEPHCORE_COMPANION_SERIAL=y
+CONFIG_ZEPHCORE_MAX_CONTACTS=120
+CONFIG_ZEPHCORE_OFFLINE_QUEUE_SIZE=256
+CONFIG_ZEPHCORE_TRANSPORT_TCP=y
+CONFIG_ZEPHCORE_TCP_PORT=5000
+CONFIG_ZEPHCORE_COMPANION_WIFI=y
+
+App-DTS and MCUboot-DTS slot assignments
+zephcore
+					slot0_partition: partition@10000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-0";
+						reg = < 0x10000 0x3c6000 >;
+--
+					slot1_partition: partition@3d6000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-1";
+						reg = < 0x3d6000 0x3c6000 >;
+mcuboot
+					slot0_partition: partition@10000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-0";
+						reg = < 0x10000 0x3c6000 >;
+--
+					slot1_partition: partition@3d6000 {
+						compatible = "zephyr,mapped-partition";
+						label = "image-1";
+						reg = < 0x3d6000 0x3c6000 >;
+
+App ELF defined symbols
+3fcba780 00012af0 b companion_mesh
+4202c0ac 000000a0 T esp_wifi_init
+3fca30f0 00012054 B kheap__system_heap
+42020428 0000002a T tcp_companion_init
+42021088 00000064 T zephcore_usb_companion_init
+
+App map, first nonzero placed section per selected object/library
+                0x3fc95da8       0x10 app/libapp.a(TcpCompanionTransport.c.obj)
+                0x3fc965b0       0x10 zephyr/subsys/net/ip/libsubsys__net__ip.a(net_mgmt.c.obj)
+                0x3fc96864       0xd4 modules/hal/espressif/zephyr/blobs/lib/esp32s3/libnet80211.a(ieee80211_phy.o)

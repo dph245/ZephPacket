@@ -1,0 +1,4 @@
+f4117f6c9afb2e1d446413253114e6f543fe502df97b800e8f32a015e0ce5cb4  build-heltec-v3-ble/zephcore/zephyr/zephyr.signed.bin
+afbfe6f8726dc0d836c266be4b446d52f3640c052a9a4876bc90bce26287bd4b  build-heltec-v3-ble/mcuboot/zephyr/zephyr.bin
+b0229b029c2f319f7bc4f70199aeb3d8cf0654b52e215035c8eb00e18fe234c2  build-heltec-v3-wifi/zephcore/zephyr/zephyr.signed.bin
+344cc9aa43f855cf7256a59aad620fe243282a6dd35526b33f3da5989a0556e1  build-heltec-v3-wifi/mcuboot/zephyr/zephyr.bin

@@ -19,7 +19,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 0 – Projektgrundlagen
 
-**Status:** 0A-Buildlauf und Referenztests dokumentiert. Transportabhängige Ressourcen- und Laufzeitgrenzen stehen aus. [Baseline 0A](docs/baseline/README.md)
+**Status:** 0A freigegeben. Der Heltec-V3-Linkervergleich ergänzt 0A um getrennte BLE- und Wi-Fi-Baselines. Laufzeitgrenzen stehen aus. [Baseline 0A](docs/baseline/README.md)
 
 - **Umfang und Voraussetzung:** Bestehende Evaluierung, technische Ausgangsbasis, eigene Lizenz-/Herkunftsstrategie und nachvollziehbare Trennung zwischen Historie und Entscheidungen.
 - **Arbeitspakete:** ADRs, Spezifikationsmatrix, Testplan, vorläufige Ressourcenbudgets. 0A liefert resolved West-Manifest, SDK/Compiler, Kconfig/Overlays, Board-Targets sowie Build- und Testbefunde für die drei primären Boards als Companion und Repeater.
@@ -28,7 +28,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 1 – AX.25-Codec und passive Klassifikation
 
-**Status:** 1A umgesetzt und auf Linux geprüft. 1B ist der nächste Implementierungsschritt. [Nachweise](PROJECT_STATUS.md#arbeitspaket-1a)
+**Status:** 1A freigegeben. 1B umgesetzt und auf Linux geprüft. Die Firmware-Einbindung folgt in Phase 2. [Nachweise](PROJECT_STATUS.md#arbeitspaket-1b)
 
 - **Umfang und Voraussetzung:** Öffentliche Spezifikationen, nachvollziehbare Regeln des ZephPacket-LoRa-Profils und eigene Vektor-Herkunft.
 - **Arbeitspakete:** 1A Adressen, FCS, Framegrenzen und syntaktische Modulo-8-Frameprüfung. 1B passiver Klassifikator mit MeshCore-Headerprüfungen, versionierten Vektoren, Fehlerdiagnose und Typ-/Längenmatrix.

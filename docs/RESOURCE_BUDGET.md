@@ -25,7 +25,63 @@ Die Zahlen sind **vorgeschlagene Entwicklungsbudgets** für inkrementelle Kosten
 
 Den BLE-Kandidaten mit einer passenden BLE-MeshCore-Baseline, den Wi-Fi-Kandidaten mit der Wi-Fi-MeshCore-Baseline vergleichen. Für beide Hauptprofile gelinkte und weggelassene Transportkomponenten, Kontaktgrenze, App-/OTA-Slot, internen RAM, Heap-Reserve und Stack-Hochwasserstände nachweisen. Verfügbarkeit beider logischer Dienste gleichzeitig prüfen. Das historische ZInkCore-Profil mit 120 Kontakten und gleichzeitigem BLE/Wi-Fi dient als Vergleichsbefund. Kontaktgrenzen der jeweils zu erhaltenden Produktkonfiguration werden vor der Qualifikation festgeschrieben. Ein kombiniertes Profil wird nur freigegeben, wenn es diese Grenzen, die AX.25-Funktionalität und die betrieblichen Reserven vollständig wahrt. Scheitert der Nachweis, gelten die separaten Profile weiter.
 
-Der aktuelle ZInkCore-Baseline-Build mit aktivem BLE und Wi-Fi meldet für Heltec V3 als Companion 379.808 B in der 380.672-B-DRAM-Linkerregion, bei 120 MeshCore-Kontakten. Die rechnerischen 864 B sind kein Laufzeit-Heap-Nachweis. Dieser Befund ist der historische Profilvergleich für spätere Messungen an den getrennten Dual-Companion-Builds. [Buildmessung 0A](baseline/README.md#ergebnis-des-baseline-laufs)
+## Heltec V3 Transport-Baselines
+
+Gemessen am gleichen ZInkCore-/Zephyr-Pin für `heltec_wifi_lora32_v3/esp32s3/procpu` mit MCUboot-Sysbuild und Xtensa-GCC 14.3.0. Alle Werte in Byte. Die DRAM-Differenz ist der Nettogewinn des jeweils aufgelösten Profils.
+
+| App-Profil | FLASH | Ersparnis FLASH | DRAM | Ersparnis DRAM | Platz bis 380.672 B DRAM | IRAM | Kontakte |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0A BLE + Wi-Fi | 1.026.500 | 0 | 379.808 | 0 | 864 | 93.768 | 120 |
+| BLE ohne Wi-Fi | 654.036 | 372.464 | 292.440 | 87.368 | 88.232 | 91.136 | 120 |
+| Wi-Fi ohne Bluetooth | 879.348 | 147.152 | 333.000 | 46.808 | 47.672 | 71.868 | 120 |
+
+- **BLE** enthält BLE-Companion, Zephyr-Bluetooth-Host und Espressif-Controller (`libbtdm_app.a`). Wi-Fi-Treiber, Zephyr-Netzwerk/IP und TCP-Companion sind deaktiviert. Das ESP-HAL übergibt `libnet80211.a` weiterhin als Archiv an den Linker. Kein Mitglied daraus belegt eine Sektion im BLE-Image. Der System-Heap sinkt von 73.728 B auf den übernommenen 45.056-B-Default. Nach Abzug dieser 28.672 B verbleiben 58.696 B Differenz in der restlichen DRAM-Belegung.
+- **Wi-Fi** enthält Espressif-Wi-Fi mit `libnet80211.a`, Zephyr-Netzwerk/IP und TCP-Companion auf Port 5000. Der Bluetooth-Host, der Controller und der BLE-Companion fehlen im Link. Der gepinnte UART-Companion wird als Folge von `BT=n` zusätzlich gelinkt. Der System-Heap bleibt bei 73.728 B. Die 46.808 B enthalten die Kosten des UART-Defaults. Native USB CDC-ACM ist in keinem der drei Profile aktiv.
+- **Gemeinsame Grenzen** sind 120 Kontakte und 256 Einträge in der Offline-Queue. Das ELF-Symbol `companion_mesh` belegt jeweils 76.528 B. Primär- und OTA-Slot bleiben in App und MCUboot je 3.956.736 B. Die signierten App-Images messen 1.026.668 B, 654.204 B und 879.516 B. Die FLASH-Spalte stammt aus der App-Linkerregion. Der Slotvergleich bezieht sich auf das signierte Image. IRAM und DRAM des ESP32-S3 teilen sich anteilig physischen Speicher. Die ausgewiesenen Einsparungen sollten daher nicht addiert werden.
+
+Die getrennten Builds schaffen bei erhaltenem Kontaktlimit mehr Spielraum für die Dual-Integration. Die ausgewiesene Differenz zur Linkergrenze belegt weder freien Laufzeit-Heap noch Stackreserve. UART, BLE und Wi-Fi wurden nur gebaut und im ELF geprüft. Gerätefunktion, AX.25-Integration und Reserven unter gleichzeitiger Last stehen aus. [Reproduktion](baseline/README.md#heltec-v3-transport-baselines) · [Kconfig-, Map- und ELF-Auszüge](baseline/heltec-v3/link-evidence.txt)
+
+## Klassifikator 1B
+
+Einzelobjekte ohne LTO, mit GCC `-std=c99 -Os -fstack-usage -fcallgraph-info=su`. Cortex-M4 mit `-mcpu=cortex-m4 -mthumb`. Host GCC 14.2.0, beide SDK-Cross-Compiler 14.3.0. Angaben in Byte.
+
+| Ziel | Klassifikator `.text` / `.literal` / `.rodata` | `.data` / `.bss` | Statischer Stackframe Klassifikator | Stack-Frames auf dem AX.25-FCS-Pfad |
+| --- | ---: | ---: | ---: | ---: |
+| Linux x86_64 | 674 / 0 / 64 | 0 / 0 | 160 | 344 = 160 + 176 + 8 |
+| Cortex-M4 Thumb | 458 / 0 / 0 | 0 / 0 | 112 | 268 = 112 + 144 + 12 |
+| ESP32-S3 Xtensa | 560 / 4 / 64 | 0 / 0 | 128 | 304 = 128 + 144 + 32 |
+
+Die letzte Spalte summiert die Compiler-Stackframes von Klassifikation, Decode und FCS. Sie schließt Aufrufer, Eingabepuffer, C-Library-Helfer, Interrupts und auf Xtensa mögliche Register-Window-Spills aus. Die Klassifikation benötigt keinen Heap. Im ESP32-S3-Einzelobjekt bringt der separat gemessene bestehende Codec zusätzlich 1.140 B `.text`, 8 B `.literal` und 72 B `.rodata` mit. Firmware-Linkerwerte und Stack-Hochwasserstände bleiben für die Integration offen.
+
+Linux x86_64 auf Intel Core i7-14700, GCC 14.2.0 `-Os`, monotone Uhr, Median und Spannweite aus fünf Durchläufen je 1.000.000 Aufrufe. Die jeweils gleichen Daten pro Messreihe halten Cache und Sprungvorhersage warm. Die Zeitwerte gelten für diesen Host.
+
+| Eingabe | Median | Spanne |
+| --- | ---: | ---: |
+| PHY-Fehler | 6,8 ns | 6,7–7,4 ns |
+| Unbekanntes Präfix | 6,6 ns | 6,5–6,8 ns |
+| MeshCore ACK | 8,1 ns | 8,0–8,1 ns |
+| MeshCore maximal, 254 B | 7,8 ns | 7,8–7,9 ns |
+| MeshCore TRACE | 8,3 ns | 8,3–8,4 ns |
+| AX.25 RR, 17 B | 154,2 ns | 153,7–155,5 ns |
+| AX.25 UI, 255 B | 2.225,1 ns | 2.219,1–2.226,9 ns |
+
+Reproduktion ab Repository-Wurzel. Für die Objektmessung je Ziel `rx_cc` und die zugehörigen Binutils wählen und gegebenenfalls die angegebenen CPU-Flags ergänzen. Für den Hostbenchmark die Host-Objekte ohne LTO verwenden.
+
+```bash
+rx_cc=gcc
+rx_measure=$(mktemp -d)
+"$rx_cc" -std=c99 -Os -fstack-usage -fcallgraph-info=su -Iinclude \
+  -c src/rx/classify.c -o "$rx_measure/classify.o"
+"$rx_cc" -std=c99 -Os -fstack-usage -fcallgraph-info=su -Iinclude \
+  -c src/ax25/ax25.c -o "$rx_measure/ax25.o"
+size -A "$rx_measure/classify.o" "$rx_measure/ax25.o"
+cat "$rx_measure/"*.su
+nm -u "$rx_measure/classify.o"
+gcc -std=c99 -Os -Werror -Wall -Wextra -Wpedantic -Wconversion -Iinclude \
+  tests/rx/bench_classify.c "$rx_measure/classify.o" "$rx_measure/ax25.o" \
+  -o "$rx_measure/bench_classify"
+"$rx_measure/bench_classify"
+```
 
 ## Puffer und Eigentum
 

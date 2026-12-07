@@ -24,6 +24,12 @@ if(ZEPHPACKET_SANITIZERS)
     target_link_options(zephpacket_ax25 PUBLIC -fsanitize=address,undefined)
 endif()
 
+add_library(zephpacket_rx STATIC src/rx/classify.c)
+target_link_libraries(zephpacket_rx PUBLIC zephpacket_ax25)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(zephpacket_rx PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -35,5 +41,17 @@ if(BUILD_TESTING)
     add_test(NAME ax25_host_tests COMMAND ax25_host_tests)
     add_test(NAME ax25_golden_vectors
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ax25/golden_vectors.py"
+                --check)
+
+    foreach(target IN ITEMS test_classify fuzz_rx)
+        add_executable(${target} tests/rx/${target}.c)
+        target_link_libraries(${target} PRIVATE zephpacket_rx)
+        if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+        endif()
+        add_test(NAME ${target} COMMAND ${target})
+    endforeach()
+    add_test(NAME mesh_vectors
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rx/mesh_vectors.py"
                 --check)
 endif()

@@ -1,12 +1,43 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Arbeitspaket 1A ist umgesetzt und auf Linux geprüft.** Die ZInkCore-Baseline 0A wurde am Planungspin in einem isolierten West-Arbeitsbereich für alle sechs Board-/Rollen-Kombinationen gebaut. ZephPacket-Geräte- und Client-Abnahmen stehen aus. [Evaluierung](Evaluierung/README.md)
+Stand 7. Dezember 2026. **1A und Baseline 0A sind freigegeben. Arbeitspaket 1B ist umgesetzt und auf dem Host geprüft.** Die beiden zusätzlichen Heltec-V3-ZInkCore-Transport-Baselines sind gebaut und vermessen. Geräte- und Client-Abnahmen stehen aus. [Evaluierung](Evaluierung/README.md)
 
 ## Wiedereinstieg
 
-1. **Nächster Schritt 1B:** Den passiven Multiprotokoll-Klassifikator auf den geprüften Codec setzen. Versioniertes MeshCore-Korpus und unbekannte, beschädigte und mehrdeutige Fälle vorbereiten. Eine gültige eindeutige Klassifikation liefert höchstens eine Zustellung. 1B bekommt keinen TX-Einstieg.
-2. Die [reproduzierte Baseline](docs/baseline/README.md) für die spätere Radio-Manager-Regression und für getrennte Heltec-Transportvergleiche verwenden. Den Legacy-Wirevertrag und die Kontaktlimits am jeweiligen Haupttransport erfassen, bevor die neuen Kconfig-Profile gebaut werden.
-3. In Phase 2 Radio Manager und Airtime-Admission im Fake-Radio prüfen. In Phase 3 die beiden primären Heltec-Dual-Companion-Profile mit gleichzeitiger MeshCore-/AX.25-Nutzung je Haupttransport qualifizieren. Der kombinierte Build bleibt optional. [Roadmap](ROADMAP.md) · [Buildmatrix](docs/RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+1. **Nächster Roadmap-Schritt 2:** Radio Manager und Airtime-Admission im Fake-Radio prüfen. Bei der RX-Integration muss positive PHY-Integrität vorliegen. Nur ein eindeutiges 1B-Ergebnis erlaubt die Übergabe an genau einen Stack. Die Protokoll- und Zustandsprüfung bleibt dort verbindlich.
+2. In Phase 3 die getrennten Heltec-Baselines als Vergleich für die primären Dual-Companion-Profile verwenden und die MeshCore-Clientverträge, gleichzeitige AX.25-Nutzung und Laufzeitreserven prüfen. [Roadmap](ROADMAP.md) · [Buildmatrix](docs/RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+
+## Arbeitspaket 1B
+
+Der C99-Klassifikator prüft die PHY-Freigabe, die Protokollkandidaten und die Wirestruktur. Er liefert ein Ergebnis mit Diagnosecode. Ablehnung, unbekannter Kandidat oder Mehrdeutigkeit liefern keinen Protokollselektor. Die Bibliothek hat keine Dispatch-, Radio- oder TX-Schnittstelle. Für MeshCore endet die Prüfung an der sichtbaren Wirestruktur. Authentifizierung, Entschlüsselung, Routing und Sitzungszustand gehören in die spätere Integration. [API](include/zephpacket/classify.h) · [Wireprofil](docs/PROTOCOLS.md#passive-klassifikation-in-1b)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Linux x86_64, GCC 14.2.0, C99 Release mit `-Werror` | 5/5 CTest. 256 erste Bytes ergeben 36 AX.25-Präfixe, 64 MeshCore-Präfixe, 156 unbekannte und keine Überschneidung. Die 12 gültigen AX.25-Vektoren und das synthetische MeshCore-Korpus `v1b.1` mit 49 Vektoren prüfen Sollklassen, Typen, Routen, Größen und Diagnosecodes. |
+| Beschädigte und abgeschnittene Frames | 3.736 AX.25- und 6.768 MeshCore-Einzelbitmutationen. Bei negativer PHY-Integrität immer Verwerfung. Die AX.25-Mutationen der Referenzframes scheitern auch ohne PHY-Fehler am FCS bzw. an der Klassifikation. Abgeschnittene Referenzframes, Überlängen und gültige AX.25-FCS bei unzulässigen Adressen oder Controls werden geprüft. |
+| FCS-Überschneidung | Ein zufälliger und ein gezielt erzeugter AX.25-FCS-Treffer bleiben bei strukturell gültigem MeshCore-Payload MeshCore. Ein unbekannter MeshCore-Typ mit passender FCS bleibt verworfen. |
+| Deterministisches Fuzzing und Sanitizer | 300.000 Eingaben je Lauf mit Seeds `0x1b25a5f1`, `0x83a281f3`, `0xc974013d`. Zufallsdaten von 0 bis 512 B, Trunkierungen, variierte Vektoren mit und ohne neu berechnete FCS und AX.25-Decode/Encode-Rundlauf. Separater Debug-Build mit ASan/UBSan 5/5. LeakSanitizer war deaktiviert. Der Bibliotheksbuild mit `-DBUILD_TESTING=OFF` bestand separat ohne Python. |
+| ZInkCore-Regression am Baseline-Pin | `python3 zephcore/scripts/board_manifest.py check` 47 Manifeste, 0 Fehler. `python3 tests/run.py run` 268/268, einschließlich Dispatcher-Tests. Die Prüfsummen aller acht 0A-Imageartefakte stimmen. |
+| Ressourcenmessung | ESP32-S3-Objekt zusätzlich zum Codec 628 B Code, Literale und Konstanten. Statischer Klassifikator-Stackframe 128 B. Linux-Hostbenchmark von 6,6–8,3 ns für Abweisung und MeshCore bis 2,23 µs für den 255-B-AX.25-Frame. [Messwerte und Grenzen](docs/RESOURCE_BUDGET.md#klassifikator-1b) |
+
+Prüfstand ist ZephPacket-Arbeitsbaum auf Basis `b255d03` mit 1B-Änderungen. Die folgenden Befehle reproduzieren die Hosttests ab Repository-Wurzel.
+
+```bash
+cmake -S . -B /tmp/zephpacket-1b-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-1b-release
+ctest --test-dir /tmp/zephpacket-1b-release -V
+cmake -S . -B /tmp/zephpacket-1b-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS=-Werror -DZEPHPACKET_SANITIZERS=ON
+cmake --build /tmp/zephpacket-1b-asan
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/zephpacket-1b-asan --output-on-failure
+```
+
+Die aktuelle Präfixmatrix macht Mehrdeutigkeit mit dem gepinnten Profil unerreichbar. Sie ersetzt bei einer neuen Profilversion keine erneute Prüfung. Fehlende PHY-Integrität sperrt beide Protokolle auch dann, wenn Bytes zufällig die Syntax einer Klasse erfüllen. Firmware-Einbindung, Stack-Hochwasserstände, Gerätelaufzeit, HF und Anwenderabnahme wurden in 1B nicht geprüft.
+
+## Heltec V3 mit getrennten Transporten
+
+Zwei isolierte ZInkCore-Sysbuilds bestätigen bei je **120 Kontakten** gegenüber dem kombinierten 0A-Image die Einsparungen **87.368 B DRAM und 372.464 B Flash** für BLE und **46.808 B DRAM und 147.152 B Flash** für Wi-Fi. Bei BLE entfallen 28.672 B der DRAM-Differenz auf den kleineren System-Heap. Beim Wi-Fi-Profil aktiviert der gepinnte Stand durch Abschalten von Bluetooth seinen UART-Companion. Die ausgewiesene Einsparung enthält dessen Kosten. [Vergleich und Linker-Nachweis](docs/RESOURCE_BUDGET.md#heltec-v3-transport-baselines) · [Buildbefehle und Artefakte](docs/baseline/README.md#heltec-v3-transport-baselines)
 
 ## Arbeitspaket 1A
 

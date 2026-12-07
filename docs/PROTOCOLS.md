@@ -25,6 +25,26 @@ Das erste reguläre AX.25-Zielzeichen kodiert Ziffern nach `0x60…0x72` und Gro
 
 Keine MeshCore-Kapselung für AX.25. Legacy-MeshCore erhält auf einem passenden PHY reguläre MeshCore-Frames wie bisher. Die AXLoRaTNC-Gegenrichtung verlangt separate Negativtests, auch mit aktivem KISS-Host, Digi und APRS-Auto-ACK. Ein bestandener kontrollierter Test gilt für die getesteten Geräte und Betriebsarten. Hostmode- oder Altgeräte-Fixes in anderen Projekten sind kein Teil von ZephPacket.
 
+## Passive Klassifikation in 1B
+
+Die Funktion `zephpacket_classify(data, length, phy_crc_ok)` verarbeitet einen vollständigen LoRa-Payload bis 255 B. Sie verlangt eine ausdrücklich positive PHY-Integritätsinformation. Der Rückgabewert besteht aus Protokollselektor und Grund. Bei einem AX.25-Kandidaten gibt sie zusätzlich den exakten Codecfehler aus. Die Kandidatenmasken werden vor der Validierung ausgewertet. Treffen künftig beide zu, wird der Frame bereits an dieser Grenze verworfen. Die festgeschriebenen Präfixe überlappen sich bei keinem der 256 Bytes. AX.25 wird nur nach vollständig erfolgreichem Decode ausgewählt.
+
+Für MeshCore gelten Protokollversion 1 (Versionsbits `00`), optional vier Bytes Transportcodes je Routentyp, Hashmodi mit 1, 2 oder 3 Bytes pro Hop, maximal 64 Pfadbytes und 184 Payloadbytes. Transportcodes und Pfaddaten werden bytegetreu belassen. Die sichtbaren Typgrenzen folgen dem ZInkCore-Pin `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4`. Der bestehende Parser und die nachgelagerten Regeln sind für die spätere Firmware-Anbindung maßgeblich.
+
+| Typ | Sichtbare Struktur im 1B-Profil |
+| --- | --- |
+| REQ, RESPONSE, TXT_MSG, PATH | Zwei Adresshashes, zwei MAC-Bytes sowie mindestens ein vollständiger 16-B-Ciphertextblock. Der verschlüsselte innere Pfad bleibt Sache des Stacks. |
+| GRP_TXT, GRP_DATA | Kanalhash, zwei MAC-Bytes und ein oder mehrere vollständige Ciphertextblöcke. |
+| ANON_REQ | Zielhash, 32-B-Public-Key, zwei MAC-Bytes und ein oder mehrere vollständige Ciphertextblöcke. |
+| ACK, ADVERT | Mindestens 4 B ACK-Hash bzw. 100 B für Schlüssel, Zeitstempel und Signatur. Nachfolgende Bytes bleiben unter der allgemeinen Payloadgrenze. |
+| TRACE | Direct oder Transport-Direct. Das Pfadbyte zählt bereits gesammelte SNR-Bytes (0–63). Der Payload enthält einen 9-B-Kopf plus vollständige Zieleinträge nach Flag-Bits 0–1 (1, 2, 4 oder 8 B). Bereits gesammelte SNR-Einträge dürfen die Anzahl Zieleinträge nicht überschreiten. |
+| MULTIPART | Unterstützt den eingebetteten ACK-Typ ab 5 B. |
+| CONTROL | Nichtleere opake Steuerdaten bei gesetztem Typ CONTROL und gelöschtem High-Bit im ersten Payloadbyte. Für Zero-Hop-Discovery gilt Direct oder Transport-Direct mit 6/10 B Request bzw. 14/38 B Response. Andere High-Bit-Subtypen werden verworfen. |
+| RAW_CUSTOM | Direct oder Transport-Direct mit opakem Payload. Ein leerer Payload ist darstellbar. |
+| Reservierte Typen | 0xC bis 0xE werden verworfen. |
+
+Ein AX.25-FCS-Treffer allein bestimmt kein Protokoll. Ein MeshCore-Frame kann zufällig oder konstruktionsbedingt auf die gleichen letzten beiden Bytes kommen. Ebenso kann eine Mutation bei angeblich intakter PHY-CRC wieder einen syntaktisch zulässigen MeshCore-Frame ergeben. Der Klassifikator bewertet in diesem Fall die empfangenen Bytes. Die Aussage über Abweisung bei PHY-Fehler gilt für die vom RX-Adapter gemeldete Integrität. [Prüfkorpus](../tests/rx/mesh_vectors.py) · [Herkunft](LICENSING.md#herkunft-von-klassifikator-und-prüfkorpus-aus-1b)
+
 ## Connected Mode
 
 Modulo-8-L2 unterstützt Aufbau und Abbau einschließlich SABM, UA, DISC und DM, Sequenzen und Sendefenster, RR/RNR/REJ, Poll/Final und Retries. Unerwartete/Fremdziel-Frames dürfen keine fremde Sitzung umschalten. SREJ ist eine spätere Erweiterung. Ebenso bleiben SABME/Modulo 128, zusätzliche Verhandlungsvarianten und Kompatibilitätsmodi optional. Schlanke Profile starten mit MAXFRAME 1 und konfigurierbarem PACLEN. Die effektiv nutzbare Länge berechnet sich aus Funkgrenze und Via-Anzahl. DAMA- und andere historische TNC-Abweichungen werden nur nach dokumentiertem Clientbedarf berücksichtigt.

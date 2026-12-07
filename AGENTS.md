@@ -9,6 +9,7 @@
 - Der Radio Manager besitzt den physischen Funkchip. Jede Aussendung läuft über denselben Admission- und Duty-Cycle-Pfad. CRC-fehlerhafte, unbekannte und mehrdeutige Frames führen zu keinem Protokoll-TX. Administrative Funktionen unterliegen denselben Sendegrenzen. Native Codec-Änderungen mit CTest und getrenntem ASan/UBSan-Build prüfen. Die unabhängigen Golden-Vektoren bleiben von der Implementierung getrennt.
 - KISS und WA8DED haben pro AX.25-Funkport einen eindeutigen L2-Eigentümer. Pfade für Transport, Framecodec, Linkzustand und Radiozugriff getrennt halten. AX.25-Code bleibt unabhängig von MCU, Funkchip, BLE, Netzwerk und persistentem Speicher.
 - Halte Pools, Queues, Sitzungen und Zeitgrenzen explizit und begrenzt. Teste Ressourcenmangel, Wiederholungen und asynchrone Abschlüsse. Diagnose darf keine Aufträge erneut einreihen oder Speicher an einer blockierten Verbindung festhalten.
+- Bei Änderungen am RX-Profil die 256 Startbytes, das versionierte MeshCore-Korpus und die deterministischen Fuzz-Seeds mitführen. Die spätere Radio-Anbindung darf nur bei bestätigter PHY-Integrität und eindeutiger Klasse an einen Stack zustellen. Die Klassifikation prüft die sichtbare Wirestruktur. Zustandsprüfung und Authentifizierung bleiben beim Protokollstack.
 
 ## Abschluss eines Arbeitspakets
 
