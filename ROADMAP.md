@@ -37,7 +37,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 ## Phase 2 – Gemeinsamer Radio Manager
 
-**Status:** In Arbeit. Die unabhängige Nachprüfung von `8782a56` bestätigte die physische TX-Startfrist und die konservative Airtime-Abrechnung. Die anschließende Host-Nacharbeit deckt TX-Abschluss, CAD-Fristauswahl und inklusive IRQ-Grenze ab. Der tatsächliche Zephyr-Weckpfad, Kandidaten-Builds und Geräte-/Client-Nachweise stehen aus. [Nachweise](PROJECT_STATUS.md#phase-2--zweite-review-nacharbeit)
+**Status:** In Arbeit. Die unabhängige Nachprüfung von `8782a56` bestätigte die physische TX-Startfrist und die konservative Airtime-Abrechnung. Die dritte Review bestätigte CAD-Fristauswahl und den präzisierten IRQ-Vertrag im Hostmodell. Die anschließende Host-Nacharbeit synchronisiert TX-Abschluss und Stopp. Der Nachweis der Transaktion und des Weckpfads auf beiden Chipfamilien sowie Kandidaten-Builds und Geräte-/Client-Nachweise stehen aus. [Nachweise](PROJECT_STATUS.md#phase-2--synchronisierter-tx-stopp)
 
 - **Umfang und Voraussetzung:** Bestehender MeshCore-Datenpfad mit TX-Baseline und geprüfter RX-/CAD-Abstraktion. Phasenübergreifend vorbereitbar ist das Fake-Radio.
 - **Arbeitspakete:** Radio-Zustandsmaschine, RX- und TX-Besitz, Scheduler, gemeinsames Airtime-Gate, persistente beziehungsweise konservativ geschlossene Budgetwiederaufnahme, Fehler- und Diagnoseverträge. SX1262- und LR1110-Smoke-Builds. Interne Monitoring-Ereignisse früh festlegen.

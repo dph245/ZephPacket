@@ -1,11 +1,41 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Baseline 0A sowie Arbeitspakete 1A und 1B sind freigegeben. Phase 2 ist in Arbeit.** Die zweite Review-Nacharbeit am hardwareunabhängigen Radio Manager ist umgesetzt und im Fake-Radio geprüft. Der tatsächliche Zephyr-Weckpfad ist Teil des späteren Integrationsnachweises. [Roadmap](ROADMAP.md)
+Stand 7. Dezember 2026. **Baseline 0A sowie Arbeitspakete 1A und 1B sind freigegeben. Phase 2 ist in Arbeit.** Der hardwareunabhängige Radio Manager synchronisiert TX-Abschluss und erzwungenen Stopp im Fake-Radio. Der Nachweis dieser Transaktion auf SX1262 und LR1110 gehört zusammen mit dem tatsächlichen Zephyr-Weckpfad zur späteren Integration. [Roadmap](ROADMAP.md)
 
 ## Wiedereinstieg
 
-1. **Phase 2 fortsetzen:** Im Integrationsschritt den isolierten Zephyr-Adapter gegen Baseline 0A entwerfen. Für SX1262 und LR1110 Startlatenz, CAD-Grenzen, synchronisierte IRQ-Erfassung, tatsächliche Executor-Weckung nach der inklusiven IRQ-Grenze sowie Besitz und TX/CAD-Ereignisse nachweisen. `cad.ceiling` abklären und vorhandene TX-Aufrufer sowie Funk-Konfigurationspfade auf den Manager führen. Am RX-Eingang positive PHY-Integrität und eindeutige 1B-Klasse für Dual Mode nachweisen. Beim MeshCore-only-Profil den bisherigen Decoder-, Logging- und Statistikpfad als Vergleich einbeziehen. [IRQ-Nachweis](docs/TEST_STRATEGY.md#irq-weckpfad-in-zephyr)
+1. **Phase 2 fortsetzen:** Im Integrationsschritt den isolierten Zephyr-Adapter gegen Baseline 0A entwerfen. Für SX1262 und LR1110 Startlatenz, CAD-Grenzen, synchronisierten TX-Stopp und IRQ-Erfassung, tatsächliche Executor-Weckung nach der inklusiven IRQ-Grenze sowie Besitz und TX/CAD-Ereignisse nachweisen. `cad.ceiling` abklären und vorhandene TX-Aufrufer sowie Funk-Konfigurationspfade auf den Manager führen. Am RX-Eingang positive PHY-Integrität und eindeutige 1B-Klasse für Dual Mode nachweisen. Beim MeshCore-only-Profil den bisherigen Decoder-, Logging- und Statistikpfad als Vergleich einbeziehen. [IRQ-Nachweis](docs/TEST_STRATEGY.md#irq-weckpfad-in-zephyr)
 2. In Phase 3 die getrennten Heltec-Baselines als Vergleich für die primären Dual-Companion-Profile verwenden und die MeshCore-Clientverträge, gleichzeitige AX.25-Nutzung und Laufzeitreserven prüfen. [Roadmap](ROADMAP.md) · [Buildmatrix](docs/RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+
+## Phase 2 – Synchronisierter TX-Stopp
+
+Die dritte unabhängige Review zu `564fc4c4386284f1e46becda3a94684de5dac421` bestätigte die Behebung des CAD-P2 und den präzisierten P3-Vertrag im Hostmodell. Die Nacharbeit auf `codex/phase2-radio-review` ersetzt beim erzwungenen Stopp eines aktiven TX das getrennte Abholen und Stoppen durch `stop_and_resolve`. Gültige TX-Befunde bis zum synchronisierten Tokenabschluss und bestätigte Funkruhe sind zwei Befunde derselben Operation. Die ursprüngliche IRQ-Frist und gültige physische Endzeiten für AX.25-T1 bleiben erhalten. [API](include/zephpacket/radio.h) · [Architektur](docs/ARCHITECTURE.md#hardwareunabhängiger-stand-in-phase-2)
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Review-Reproduktionen | TX_DONE bei 1008 µs nach dem Executor-Sample bei 1007 µs ergibt sowohl bei Disconnect als auch bei Reset `SENT` mit Endzeit 1008 µs und 8 µs Buchung. TX_NO_RF bei 1001 µs zwischen Dispatch bei 1000 µs und unsicherer Startrückgabe ergibt `NOT_SENT` mit 0 µs Buchung. |
+| Ereignisreihenfolgen | 80 Kombinationen decken fünf Stoppgründe, Übernahme am Eintritt, Erfassung während des Stopps, Übernahme beim Abschluss, fehlenden Befund, TX_DONE/TX_NO_RF und fehlgeschlagene Funkruhe ab. Eine Meldung nach Tokenabschluss liefert kein zweites Ergebnis und kann keinen späteren Befund überschreiben. Ungeklärte Fälle ergeben `UNKNOWN` mit voller Reservierung. Alte Zeitdomänen liefern keinen T1-Bezug. |
+| Host und MeshCore | Release und ASan/UBSan jeweils 6/6 CTest, keine CTest-Überspringungen. LeakSanitizer deaktiviert. Separater Bibliotheksbuild bestanden. 23 MeshCore-TX-Vektoren sind byte- und zeitgleich. Auf dem ZInkCore-Pin `015f9ce69c7a39bc1125f5e1722bbeec6e6d09a4` 268/268 Hosttests, 47/47 Manifeste und 12/12 gespeicherte Image-Hashes. |
+| Unabhängige Airtime-Rechnung | Seed `0x2ad15eed`, 934 Annahmen mit je einem Terminalergebnis. Vor Schluss-Reset 72 gesendet, 57 unklar und 801 sicher ausgeblieben. Über 129 RF-Intervalle ergeben sich maximal 95/100 µs und 130/130 µs Fensterbelegung. Die separate lineare Buchungshistorie bestätigt die Admission bei jedem Start. Die maximale Wartezeit im freien Kanal beträgt 22 µs bei einer Testgrenze von 65 µs. |
+| Adapter-Machbarkeit | Die dokumentierten SPI-, IRQ- und Standby-Bausteine beider Chips tragen den Entwurf. Die Race-Grenze zwischen Funkende und Standby, PA-Abregelung, ursprünglicher Zeitstempel und Verhalten bei Chip-/SPI-Fehlern erfordern Geräte-Traces. Zephyr-Integration, Geräte-, HF- und Anwenderabnahme stehen aus. [SX1262 und LR1110](docs/TEST_STRATEGY.md#tx-stopp-auf-sx1262-und-lr1110) |
+
+Geprüft auf Linux x86_64 mit GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1 und Python 3.13.5. Die zusätzliche Callback-Adresse erhöht die Managergröße gegenüber `564fc4c` hier von 4.672 auf 4.680 B. `AGENTS.md` verlangt dauerhaft die Synchronisation von Funkstopp, IRQ-Erfassung und Ausschluss weiterer Trigger für dasselbe Token.
+
+```bash
+cmake -S . -B /tmp/zephpacket-stop-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-stop-release
+ctest --test-dir /tmp/zephpacket-stop-release -V
+cmake -S . -B /tmp/zephpacket-stop-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS=-Werror -DZEPHPACKET_SANITIZERS=ON
+cmake --build /tmp/zephpacket-stop-asan
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/zephpacket-stop-asan --output-on-failure
+cmake -S . -B /tmp/zephpacket-stop-library -G Ninja -DBUILD_TESTING=OFF \
+  -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_C_FLAGS=-Werror
+cmake --build /tmp/zephpacket-stop-library
+```
+
+Für die Baseline wurde der oben genannte ZInkCore-Pin per `git archive` isoliert. Dort liefen `python3 zephcore/scripts/board_manifest.py check` und `python3 tests/run.py run`. Im bestehenden isolierten 0A-Buildverzeichnis wurden `sha256sum -c` für die [0A-Prüfsummen](docs/baseline/zinkcore-artifacts.sha256) und die [Heltec-Transport-Prüfsummen](docs/baseline/heltec-v3/artifacts.sha256) ausgeführt.
 
 ## Phase 2 – Zweite Review-Nacharbeit
 

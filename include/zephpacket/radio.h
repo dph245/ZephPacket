@@ -48,8 +48,9 @@ typedef struct zp_radio_event zp_radio_event;
 typedef struct {
     /* Exclusive lifetime claim for this chip, enforced by the adapter. */
     bool (*claim)(void *context);
-    /* Success proves no pending command can radiate and establishes an idle
-     * radio. Report when that was confirmed in the executor's time domain.
+    /* For idle/CAD or recovery without an active TX token. Success proves the
+     * radio is idle and no pending command can radiate. Report the confirmation
+     * time in the executor's time domain.
      */
     bool (*quiesce)(void *context, uint64_t *confirmed_us);
     bool (*configure)(void *context, zp_radio_profile profile); /* No RF even on failure. */
@@ -85,6 +86,22 @@ typedef struct {
      * hiding the current record.
      */
     bool (*take_tx_event)(void *context, uint64_t token, uint64_t through_us, zp_radio_event *event);
+    /* Fence new triggers for the token, preserve capture through the stop, and
+     * retire the token against concurrent capture in one bounded transaction.
+     * Return true only if the radio is quiet and no command can still radiate.
+     * On either return write observed_us in the current executor clock at
+     * closure (at or after quiet confirmation on success).
+     * For the same clock, return any terminal evidence already captured for
+     * the token or captured through closure, including while stopping. Keep
+     * the original physical end and IRQ capture times. Leave event untouched
+     * if there is no record. Merge captures racing with retirement before any
+     * destructive clear or reset, even on failure. An uncertain indication
+     * cannot overwrite definitive evidence. Captures after retirement cannot
+     * publish for the retired token or affect a new one.
+     * With clock_changed, discard old captures without comparing their times.
+     */
+    bool (*stop_and_resolve)(void *context, uint64_t token, bool clock_changed,
+                             uint64_t *observed_us, zp_radio_event *event);
 } zp_radio_driver;
 
 typedef enum {
@@ -92,7 +109,7 @@ typedef enum {
     ZP_RADIO_CAD_BUSY,
     ZP_RADIO_CAD_ERROR,
     ZP_RADIO_TX_DONE,
-    ZP_RADIO_TX_NO_RF,
+    ZP_RADIO_TX_NO_RF, /* Positive proof of no past or future RF for this token. */
     ZP_RADIO_TX_DEADLINE,
     ZP_RADIO_TX_UNCERTAIN
 } zp_radio_event_kind;
@@ -190,7 +207,8 @@ typedef struct {
     bool faulted;
 } zp_radio;
 
-/* Call from a single executor. The driver reports events to it without reentry.
+/* Call from a single executor. Sample now_us anew before each timed call.
+ * The driver reports events to the executor without reentry.
  * TX_DONE, TX_NO_RF, TX_DEADLINE, CAD_CLEAR and CAD_BUSY end their corresponding
  * driver operation. TX_DONE/NO_RF/DEADLINE and START_NO_RF/DEADLINE prove no more RF can follow
  * for that token, including when a TX callback is late.
@@ -204,16 +222,16 @@ bool zp_radio_faulted(const zp_radio *radio);
 /* Uses the time last supplied to the executor. The accepted bytes are copied. */
 zp_radio_submit_status zp_radio_submit(zp_radio *radio, zp_radio_request request,
                                        const uint8_t *frame, size_t length, uint64_t *id);
-/* The event argument carries CAD only. TX records are taken from the driver
- * before acting on a TX timeout. Pump on notifications, deadlines, timeouts,
- * backoff or budget. Drain results before pumping again to select work.
+/* The event argument carries CAD only. TX timeout uses stop_and_resolve.
+ * Pump on notifications, deadlines, timeouts, backoff or budget. Drain results
+ * before pumping again to select work.
  */
 void zp_radio_step(zp_radio *radio, uint64_t now_us, const zp_radio_event *event);
 void zp_radio_disconnect(zp_radio *radio, uint64_t now_us, uint32_t owner);
 /* Reconfigure only with an idle radio. Both band ledgers retain their history. */
 bool zp_radio_set_profile(zp_radio *radio, uint64_t now_us, zp_radio_profile profile);
-/* Settle captured TX records in the current clock, then quiesce and restart
- * the full observation-window guard. A backward now_us denotes a clock change.
+/* Stop and resolve active TX together, then restart the full observation-window
+ * guard after confirmed quiet. A backward now_us denotes a clock change.
  * Outstanding results remain available. Driver tokens and request IDs are preserved.
  */
 bool zp_radio_reset(zp_radio *radio, uint64_t now_us);

@@ -13,6 +13,7 @@
 } } while (0)
 
 enum { TRACE_MAX = 1024, FAKE_IDLE = 0, FAKE_CAD, FAKE_TX };
+enum injection_point { NO_INJECTION, ENTER_STOP, DURING_STOP, DRAIN_CAPTURE };
 
 typedef struct {
     uint64_t call, start, end, token;
@@ -29,10 +30,14 @@ typedef struct {
     zp_radio_profile profile;
     zp_radio_start start_status;
     zp_radio_event captured;
+    zp_radio_event injected;
+    enum injection_point injection_point;
+    uint64_t retired_token, completion_during_begin;
+    size_t take_calls, resolve_calls;
     unsigned operation;
     bool claimed, rx_busy, fail_cad, fail_stop, fail_config;
-    bool capture_pending, defer_deadline, prove_uncertain_no_rf;
-    uint32_t stop_delay, trigger_delay, start_delay;
+    bool capture_pending, defer_deadline, prove_uncertain_no_rf, start_without_rf;
+    uint32_t stop_delay, trigger_delay, start_delay, no_rf_capture_delay;
 } fake;
 
 static bool claim(void *context)
@@ -125,11 +130,14 @@ static zp_radio_start begin_tx(void *context, uint64_t token, const uint8_t *fra
     if (device->start_status == ZP_RADIO_START_NO_RF)
         return ZP_RADIO_START_NO_RF;
     if (device->start_status == ZP_RADIO_START_UNCERTAIN && device->prove_uncertain_no_rf) {
+        device->now += device->no_rf_capture_delay;
         device->captured = (zp_radio_event){.kind = ZP_RADIO_TX_NO_RF, .token = token,
                                             .captured_us = device->now};
         device->capture_pending = true;
         return ZP_RADIO_START_UNCERTAIN;
     }
+    if (device->start_without_rf)
+        return device->start_status;
     CHECK(device->starts < TRACE_MAX);
     if (device->starts)
         CHECK(device->trace[device->starts - 1].end <= device->now);
@@ -141,12 +149,17 @@ static zp_radio_start begin_tx(void *context, uint64_t token, const uint8_t *fra
     };
     memcpy(tx->bytes, frame, length);
     device->operation = FAKE_TX;
+    if (device->completion_during_begin) {
+        device->now = device->completion_during_begin;
+        end_rf(device, device->now);
+    }
     return device->start_status;
 }
 
 static bool take_tx_event(void *context, uint64_t token, uint64_t through, zp_radio_event *event)
 {
     fake *device = context;
+    ++device->take_calls;
     if (!device->capture_pending || device->captured.captured_us > through)
         return false;
     device->capture_pending = false;
@@ -156,10 +169,51 @@ static bool take_tx_event(void *context, uint64_t token, uint64_t through, zp_ra
     return true;
 }
 
+static void publish_capture(fake *device, zp_radio_event event)
+{
+    if (event.token != device->token || event.token <= device->retired_token)
+        return;
+    CHECK(!device->capture_pending || device->captured.token != event.token ||
+          device->captured.kind == ZP_RADIO_TX_UNCERTAIN);
+    device->captured = event;
+    device->capture_pending = true;
+}
+
+static void inject_capture(fake *device, enum injection_point point)
+{
+    if (device->injection_point != point)
+        return;
+    CHECK(device->injected.captured_us <= device->now);
+    publish_capture(device, device->injected);
+    device->injection_point = NO_INJECTION;
+}
+
+static bool stop_and_resolve(void *context, uint64_t token, bool clock_changed,
+                             uint64_t *observed_us, zp_radio_event *event)
+{
+    fake *device = context;
+    CHECK(token == device->token && token > device->retired_token);
+    ++device->resolve_calls;
+    inject_capture(device, ENTER_STOP);
+    if (device->injection_point == DURING_STOP) {
+        CHECK(device->injected.captured_us >= device->now);
+        device->now = device->injected.captured_us;
+        inject_capture(device, DURING_STOP);
+    }
+    const bool quiet = quiesce(context, observed_us);
+    inject_capture(device, DRAIN_CAPTURE); /* ISR handoff before closing the token. */
+    if (!clock_changed && device->capture_pending && device->captured.token == token)
+        *event = device->captured;
+    device->retired_token = token;
+    device->capture_pending = false;
+    *observed_us = device->now;
+    return quiet;
+}
+
 static const zp_radio_driver driver = {
     .claim = claim, .quiesce = quiesce, .configure = configure, .rx_busy = rx_busy,
     .reserve_us = reserve_us, .begin_cad = begin_cad, .begin_tx = begin_tx,
-    .take_tx_event = take_tx_event,
+    .take_tx_event = take_tx_event, .stop_and_resolve = stop_and_resolve,
 };
 
 static const zp_radio_profile dual = {100, 0, 3};
@@ -184,16 +238,14 @@ static void capture(fake *device, zp_radio_event_kind kind, uint64_t irq,
                     uint64_t end, uint32_t measured)
 {
     CHECK(device->operation == FAKE_TX);
-    CHECK(!device->capture_pending || device->captured.token != device->token);
     const uint64_t start = device->trace[device->starts - 1].start;
     if (kind == ZP_RADIO_TX_DONE || kind == ZP_RADIO_TX_NO_RF || kind == ZP_RADIO_TX_DEADLINE) {
         end_rf(device, end);
         device->operation = FAKE_IDLE;
     }
-    device->captured = (zp_radio_event){.kind = kind, .token = device->token, .end_us = end,
-                                        .airtime_us = measured, .captured_us = irq,
-                                        .latest_start_us = start};
-    device->capture_pending = true;
+    publish_capture(device, (zp_radio_event){.kind = kind, .token = device->token, .end_us = end,
+                                            .airtime_us = measured, .captured_us = irq,
+                                            .latest_start_us = start});
 }
 
 static void event(zp_radio *radio, fake *device, uint64_t now, zp_radio_event_kind kind,
@@ -602,8 +654,9 @@ static void test_active_tx_settlement(void)
             CHECK(report.end_us == (sent ? 1008u : 0u));
             CHECK(report.measured_us == (evidence == DONE ? 8u : 0u));
             CHECK(report.charged_us == (not_sent ? 0u : (evidence == DONE ? 8u : 10u)));
-            CHECK(device.stop_calls == stops + (action == RESET || action == RESET_FAIL ||
-                                                (!sent && !not_sent) ? 1u : 0u));
+            const bool stopped = action != OTHER_OWNER || (!sent && !not_sent);
+            CHECK(device.stop_calls == stops + (stopped ? 1u : 0u));
+            CHECK(device.resolve_calls == (stopped ? 1u : 0u));
             CHECK(zp_radio_faulted(&radio) == (action == RESET_FAIL ||
                                               (evidence == INVALID && action != RESET)));
             step(&radio, &device, 1031);
@@ -621,9 +674,140 @@ static void test_uncertain_start_with_record(void)
     step(&radio, &device, 1000);
     device.start_status = ZP_RADIO_START_UNCERTAIN;
     device.prove_uncertain_no_rf = true;
+    device.no_rf_capture_delay = 1; /* Review probe: after dispatch, before begin_tx returns. */
     event(&radio, &device, 1000, ZP_RADIO_CAD_CLEAR, 0, 0);
-    CHECK(!device.starts && device.stop_calls == 1);
+    CHECK(!device.starts && device.resolve_calls == 1 && !device.capture_pending);
     CHECK(result(&radio, id, ZP_RADIO_NOT_SENT, ZP_RADIO_TX_FAILED).charged_us == 0);
+    no_result(&radio);
+}
+
+static void test_completion_after_executor_sample(void)
+{
+    for (unsigned reset = 0; reset < 2; ++reset) {
+        zp_radio radio;
+        static fake device;
+        init(&radio, &device, config, dual);
+        const uint64_t id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_CONTROL, 10, 4, 1, 0, 0);
+        step(&radio, &device, 1000);
+        event(&radio, &device, 1000, ZP_RADIO_CAD_CLEAR, 0, 0);
+        device.now = 1008;
+        capture(&device, ZP_RADIO_TX_DONE, 1008, 1008, 8);
+        if (reset)
+            CHECK(zp_radio_reset(&radio, 1007));
+        else
+            zp_radio_disconnect(&radio, 1007, 1);
+        const zp_radio_result report = result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED);
+        CHECK(report.end_us == 1008 && report.charged_us == 8);
+        CHECK(device.resolve_calls == 1 && !device.capture_pending);
+        no_result(&radio);
+    }
+}
+
+static void test_stop_capture_order(void)
+{
+    enum action { TIMER, DISCONNECT, RESET, UNCERTAIN_START, NEW_CLOCK };
+    static const zp_radio_reason interrupted[] = {
+        ZP_RADIO_TX_TIMEOUT, ZP_RADIO_DISCONNECTED, ZP_RADIO_RESET,
+        ZP_RADIO_TX_FAILED, ZP_RADIO_RESET
+    };
+    for (enum action action = TIMER; action <= NEW_CLOCK; ++action) {
+        for (enum injection_point point = NO_INJECTION; point <= DRAIN_CAPTURE; ++point) {
+            for (unsigned no_rf = 0; no_rf < 2; ++no_rf) {
+                for (unsigned fail = 0; fail < 2; ++fail) {
+                    zp_radio radio;
+                    static fake device;
+                    init(&radio, &device, config, dual);
+                    const uint64_t id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_CONTROL,
+                                               10, 4, 1, 0, 0);
+                    step(&radio, &device, 1000);
+                    device.start_without_rf = no_rf != 0;
+                    const uint64_t call = action == TIMER ? 1016 :
+                                          action == UNCERTAIN_START ? 1000 : 1008;
+                    const uint64_t end = action == UNCERTAIN_START ? 1001 : 1008;
+                    const uint64_t before_stop = action == TIMER ? 1015 : end;
+                    const uint64_t capture_at = point == DURING_STOP ? (call > end ? call : end) + 1
+                                                                    : before_stop;
+                    device.injected = (zp_radio_event){
+                        .token = device.token, .kind = no_rf ? ZP_RADIO_TX_NO_RF : ZP_RADIO_TX_DONE,
+                        .captured_us = capture_at, .end_us = end, .latest_start_us = 1000,
+                        .airtime_us = (uint32_t)(end - 1000)
+                    };
+                    if (action == UNCERTAIN_START) {
+                        device.start_status = ZP_RADIO_START_UNCERTAIN;
+                        if (point != NO_INJECTION) {
+                            if (no_rf)
+                                device.injected.captured_us = call + (point == DURING_STOP ? 1u : 0u);
+                            else
+                                device.completion_during_begin = end;
+                        }
+                    } else {
+                        event(&radio, &device, 1000, ZP_RADIO_CAD_CLEAR, 0, 0);
+                        if (!no_rf && point != NO_INJECTION)
+                            end_rf(&device, end);
+                    }
+                    device.injection_point = point;
+                    device.fail_stop = fail != 0;
+                    device.now = call;
+                    switch (action) {
+                    case TIMER:
+                        step(&radio, &device, call);
+                        break;
+                    case DISCONNECT:
+                        zp_radio_disconnect(&radio, call, 1);
+                        break;
+                    case RESET:
+                        CHECK(zp_radio_reset(&radio, call) == !fail);
+                        break;
+                    case UNCERTAIN_START:
+                        event(&radio, &device, call, ZP_RADIO_CAD_CLEAR, 0, 0);
+                        break;
+                    case NEW_CLOCK:
+                        CHECK(zp_radio_reset_new_clock(&radio, call) == !fail);
+                        break;
+                    }
+
+                    const bool proven = point != NO_INJECTION && action != NEW_CLOCK &&
+                                        !(action == TIMER && point == DURING_STOP);
+                    const zp_radio_result report = result(&radio, id,
+                        !proven ? ZP_RADIO_UNKNOWN : no_rf ? ZP_RADIO_NOT_SENT : ZP_RADIO_SENT,
+                        !proven ? interrupted[action] : no_rf ? ZP_RADIO_TX_FAILED : ZP_RADIO_COMPLETED);
+                    CHECK(report.charged_us == (!proven ? 10u : no_rf ? 0u : end - 1000));
+                    CHECK(report.end_us == (proven && !no_rf ? end : 0u));
+                    CHECK(device.resolve_calls == 1 && !device.take_calls && !device.capture_pending);
+                    CHECK(zp_radio_faulted(&radio) == (fail != 0));
+                    publish_capture(&device, device.injected); /* Callback after token closure. */
+                    CHECK(!device.capture_pending);
+                    no_result(&radio);
+                }
+            }
+        }
+    }
+}
+
+static void test_uncertain_capture_followed_by_completion(void)
+{
+    zp_radio radio;
+    static fake device;
+    init(&radio, &device, config, dual);
+    const uint64_t id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_CONTROL, 10, 4, 1, 0, 0);
+    step(&radio, &device, 1000);
+    event(&radio, &device, 1000, ZP_RADIO_CAD_CLEAR, 0, 0);
+    capture(&device, ZP_RADIO_TX_UNCERTAIN, 1007, 0, 0);
+    end_rf(&device, 1008);
+    device.injection_point = DURING_STOP;
+    device.injected = (zp_radio_event){.token = device.token, .kind = ZP_RADIO_TX_DONE,
+        .captured_us = 1008, .end_us = 1008, .latest_start_us = 1000, .airtime_us = 8};
+    step(&radio, &device, 1007);
+    CHECK(result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED).end_us == 1008);
+    CHECK(device.resolve_calls == 1 && device.take_calls == 1 && !device.capture_pending);
+
+    const uint64_t next = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_CONTROL, 10, 5, 1, 0, 0);
+    step(&radio, &device, 1010);
+    event(&radio, &device, 1010, ZP_RADIO_CAD_CLEAR, 0, 0);
+    capture(&device, ZP_RADIO_TX_DONE, 1019, 1018, 8);
+    publish_capture(&device, device.injected); /* Old callback cannot replace the new record. */
+    step(&radio, &device, 1019);
+    CHECK(result(&radio, next, ZP_RADIO_SENT, ZP_RADIO_COMPLETED).end_us == 1018);
     no_result(&radio);
 }
 
@@ -1193,6 +1377,9 @@ int main(void)
     test_irq_capture_cutoff();
     test_active_tx_settlement();
     test_uncertain_start_with_record();
+    test_completion_after_executor_sample();
+    test_stop_capture_order();
+    test_uncertain_capture_followed_by_completion();
     test_irq_cutoff_at_clock_limit();
     test_clock_change_during_tx();
     test_budget_bypass();
