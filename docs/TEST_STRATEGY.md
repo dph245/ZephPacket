@@ -84,10 +84,10 @@ repo=$PWD
 candidate=$(integration/zephyr/prepare-candidates.sh /path/to/ZInkCore /path/to/0A-West)
 export ZEPHYR_SDK_INSTALL_DIR=/path/to/sdk-1.0.1-with-arm-and-esp32s3
 CMAKE_BUILD_PARALLEL_LEVEL=5 integration/zephyr/build-candidates.sh "$candidate"
-(cd "$candidate" && sha256sum -c "$repo/docs/phase2-zephyr/artifacts.sha256")
+(cd "$candidate" && sha256sum -c "$repo/docs/phase2-zephyr/rx-artifacts.sha256")
 ```
 
-`artifacts.sha256` protokolliert die erzeugten Images des Review-Laufs. Die Hashprüfung vergleicht exakte Artefakte. Beide M1-Binärdateien waren nach erneutem Pristine-Build im selben Arbeitsbereich bytegleich. Ein unabhängiger Kaltbuild auf einem zweiten Host und Gleichheit über wechselnde Buildpfade gehören zur Reproduktion durch den Reviewer. Die vollständigen Logs, Maps, Devicetrees und aufgelösten Kconfig-Dateien liegen im erzeugten West-Arbeitsbereich.
+`rx-artifacts.sha256` protokolliert die Images der RX-Nachprüfung. `artifacts.sha256` hält die Images des ersten Review-Laufs fest. Die Hashprüfung vergleicht exakte Artefakte. Beide M1-Binärdateien waren nach erneutem Pristine-Build im selben Arbeitsbereich bytegleich. Ein unabhängiger Kaltbuild auf einem zweiten Host und Gleichheit über wechselnde Buildpfade gehören zur Reproduktion durch den Reviewer. Die vollständigen Logs, Maps, Devicetrees und aufgelösten Kconfig-Dateien liegen im erzeugten West-Arbeitsbereich.
 
 ```bash
 cmake -S . -B /tmp/zp-integration-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
@@ -114,6 +114,21 @@ cmake --build /tmp/zp-integration-library
 Beide Hostkonfigurationen bestanden 6/6 CTest, jeweils ohne Überspringung. LeakSanitizer war deaktiviert. Der eigenständige Bibliotheksbuild bestand. Der Zephyr-Simulator bestand 6/6 je Profil ohne Überspringung. Gemessene Simulator-Weckzeiten waren 15.200 µs bei einer Grenze von 15.100 µs (IRQ auf der Grenze) und 74.900 µs bei einer Grenze von 74.800 µs (kein IRQ). Beide RX-Profile liefen mit demselben Korpus. Eine nachgebildete IRQ-Erfassung im tatsächlichen Kernel-Timer-ISR belegt die Sichtbarkeit eines Befunds auf der inklusiven Grenze trotz verspätetem Executor. Der Executor wacht ohne diesen IRQ strikt nach der Grenze auf. Ein später IRQ bleibt ohne Entlastung des Airtime-Budgets. Die Stoppfälle prüfen positiven NO_RF-Befund vor synthetischem Trigger, verspätetes Token und erhaltenen Abschluss trotz nicht bestätigter Ruhe. Die Tests aus dem freigegebenen Kern prüfen weitere Stoppreihenfolgen, Zeitdomänenwechsel, Wartezeiten und Intervallrechnung.
 
 Für MeshCore den ZInkCore-Pin per `git archive` in ein separates temporäres Verzeichnis entpacken und dort `python3 zephcore/scripts/board_manifest.py check` und `python3 tests/run.py run` ausführen. Im Baseline-Arbeitsbereich beide Hashlisten mit `sha256sum -c` prüfen. Ergebnis 47/47 Manifeste, 268/268 Hosttests und 12/12 gespeicherte Image-Hashes. Der Klassifikations-Replay umfasst das synthetische 1B-Korpus und positive AX.25-Eingaben. In beiden Offline-Profilen gelangen ausschließlich eindeutige MeshCore-Payloads zum MeshCore-Pfad. Die 23 MeshCore-TX-Vektoren sind im unveränderten Hosttest byte- und zeitgleich. Companion-Verhalten, CAD-TX und MeshCore-TX-Zeitplanung auf Geräten stehen zur Abnahme aus.
+
+## Nachprüfung der MeshCore-RX-Kompatibilität
+
+Gegenstand ist der P2 aus der unabhängigen Review zu `f71cfa0950cd61883e2b7c0e63fb6513820384af`. Der Kontrollvektor `2e 00 a0 01` gehört dauerhaft zum synthetischen Korpus `v1b.2`. Der Quellvergleich der Baseline-Pfade steht in [ADR 0007](adr/0007-phase2-meshcore-rx.md).
+
+```bash
+integration/zephyr/test-rx-baseline.sh /path/to/ZInkCore
+(cd "$candidate" && sha256sum -c "$repo/docs/phase2-zephyr/rx-artifacts.sha256")
+```
+
+Der erste Befehl erzeugt ein temporäres Archiv des Pins und ergänzt nur dessen Host-Testdefinition. Er führt die 268 originalen Fälle und zwei Replay-Fälle aus. Der originale Dispatcher und Mesh-Kern erhalten je 289 MeshCore-Frames, einmal direkt und einmal über dieselbe RX-Klassifikations- und Kopierfunktion, die MeshCore-only und Dual verwenden. Der Replay prüft Bytes, Reihenfolge, einmalige Verarbeitung je Eingang, RSSI/SNR und die CONTROL- und RAW-Callback-Payloads. Er umfasst 33 positive Korpusfälle und alle 128 High-Bit-CONTROL-Werte je Direct und Transport-Direct. Im gefilterten Lauf werden AX.25 und reservierte MeshCore-Wiretypen zwischen gültige Frames eingestreut. Die Parse- und Callback-Beobachtungen sind Offline-Evidenz bis zum Mesh-Kern. Hosttransport-Pushs und Routing auf Geräten gehören zur späteren Abnahme.
+
+Erneut ausführen wie unter [Offline-Kandidaten reproduzieren](#offline-kandidaten-reproduzieren). Release-CTest, ASan/UBSan-CTest, reiner Bibliotheksbuild, Baseline-Hostsuite, Boardmanifeste, Baseline-Hashes, beide `native_sim`-Profile und alle acht Companion-Builds. Der native Simulator prüft in beiden Profilen alle Korpusfälle auch ohne positive PHY-Evidenz und mit um ein Byte zu kleinem Zielpuffer. Beide Ablehnungen lassen den Ausgabepuffer unverändert. Die CTest-Suite prüft weiterhin alle 256 Startbytes, die AX.25-Golden-Vektoren und die drei ursprünglichen RX-Fuzz-Seeds zu je 100.000 Eingaben. Der synthetische MeshCore-TX-Hostvergleich deckt mit dem erweiterten Korpus 33 Vektoren ab. Linkerberichte und Hashes für die Nachprüfung stehen getrennt vom ersten Review-Lauf im [Nachweisverzeichnis](phase2-zephyr/).
+
+Die Offline-Adapterentwicklung auf `codex/phase2-active-adapters` wurde mit simulierten SX1262- und LR1110-IRQ-Registern begonnen. Der Hosttest prüft insbesondere Timeout, Konflikte, fehlgeschlagene Registerlesung und LR1110-Reset. Die physische Startlatenz, Funkruhe, chipgebundene Capture-/Stoppreihenfolge, T1-Zeitquelle, Exklusivbesitz und Executor-Weckung erfordern die gerätespezifischen Nachweise unten. Die Zusammenführung beginnt nach unabhängiger Freigabe der passiven Korrektur.
 
 ## Hardwareabnahme nach dem isolierten Review
 

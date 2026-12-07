@@ -66,24 +66,10 @@ static zephpacket_rx_reason mesh_payload_reason(unsigned type, bool direct,
         valid = length >= 5 && (payload[0] & 15u) == MESH_ACK;
         break;
     case MESH_CONTROL:
-        if (length == 0) {
-            return ZEPHPACKET_RX_BAD_MESH_PAYLOAD;
-        }
-        if ((payload[0] & 0x80u) == 0) {
-            /* Opaque routed control data, as supported by MeshCore. */
-            valid = true;
-        } else if (!direct || hops != 0) {
-            valid = false;
-        } else {
-            switch (payload[0] & 0xf0u) {
-            case 0x80: valid = length == 6 || length == 10; break;
-            case 0x90: valid = length == 14 || length == 38; break;
-            default: return ZEPHPACKET_RX_UNKNOWN_MESH_TYPE;
-            }
-        }
+        valid = length != 0; /* The first byte is the control discriminator. */
         break;
     case MESH_RAW_CUSTOM:
-        valid = direct; /* Opaque payload, including an empty field. */
+        valid = true; /* Opaque payload, including an empty field. */
         break;
     default:
         return ZEPHPACKET_RX_UNKNOWN_MESH_TYPE;

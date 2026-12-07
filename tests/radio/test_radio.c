@@ -1140,7 +1140,7 @@ static void test_mesh_only(void)
             CHECK(tx->start == start && tx->length == fixture->length);
             CHECK(!memcmp(tx->bytes, fixture->data, fixture->length));
         }
-        CHECK(count == 23);
+        CHECK(count == 33);
     }
 }
 

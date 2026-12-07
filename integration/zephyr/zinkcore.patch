@@ -47,7 +47,7 @@
 
  	if (!device_is_ready(_dev)) {
  		LOG_ERR("LoRa device not ready");
-@@ -771,22 +784,29 @@
+@@ -771,22 +784,27 @@
  {
  	printRxEnds();
 
@@ -76,24 +76,22 @@
 +		}
 +
 +		const RxPacket *pkt = &_rx_ring[tail];
-+		const bool mesh = zp_offline_mesh_rx(pkt->data, pkt->len, true);
-+		int len = 0;
-+		if (mesh && sz > 0) {
-+			len = MIN((int)pkt->len, sz);
-+			memcpy(bytes, pkt->data, len);
++		const size_t capacity = sz > 0 ? static_cast<size_t>(sz) : 0;
++		const size_t len = zp_offline_mesh_rx(pkt->data, pkt->len, true, bytes, capacity);
++		if (len != 0) {
 +			_last_rssi = (float)pkt->rssi;
 +			_last_snr = (float)pkt->snr_x4 / 4.0f;
 +		}
 +		atomic_set(&_rx_tail, (tail + 1) % RX_RING_SIZE);
-+		if (len > 0) {
-+			return len;
++		if (len != 0) {
++			return static_cast<int>(len);
 +		}
 +	}
 +	return 0;
  }
 
  bool LoRaRadio::startSendRaw(const uint8_t *bytes, int len)
-@@ -803,6 +823,9 @@
+@@ -803,6 +821,9 @@
 
  bool LoRaRadio::sendRaw(const uint8_t *bytes, int len, bool lbt)
  {
@@ -103,7 +101,7 @@
  	if (len > (int)sizeof(_tx_buf)) {
  		_last_tx = LAST_TOO_LONG;
  		return false;
-@@ -922,6 +945,7 @@
+@@ -922,6 +943,7 @@
  	LOG_DBG("TX started async, len=%d", len);
  	k_sem_give(&_tx_start_sem);
  	return true;

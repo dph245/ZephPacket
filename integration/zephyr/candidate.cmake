@@ -11,6 +11,7 @@ target_include_directories(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../include"
                                        "${CMAKE_CURRENT_LIST_DIR}")
 target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/tx_events.c"
                            "${CMAKE_CURRENT_LIST_DIR}/offline_radio.c"
+                           "${CMAKE_CURRENT_LIST_DIR}/rx_dispatch.c"
                            "${CMAKE_CURRENT_LIST_DIR}/../../src/radio/radio.c"
                            "${CMAKE_CURRENT_LIST_DIR}/../../src/rx/classify.c"
                            "${CMAKE_CURRENT_LIST_DIR}/../../src/ax25/ax25.c")

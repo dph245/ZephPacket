@@ -271,13 +271,24 @@ ZTEST(adapter, test_offline_gate_and_rx)
     zassert_false(zp_offline_claim(&other_radio));
     zassert_false(zp_offline_submit(&radio, &frame, sizeof(frame)));
     zassert_false(zp_offline_submit(&other_radio, &frame, sizeof(frame)));
-    zassert_false(zp_offline_mesh_rx(golden_ui, sizeof(golden_ui), true));
+    uint8_t bytes[AX25_MAX_FRAME_SIZE];
+    zassert_equal(zp_offline_mesh_rx(golden_ui, sizeof(golden_ui), true, bytes, sizeof(bytes)), 0);
     for (size_t i = 0; i < ARRAY_SIZE(mesh_vectors); ++i) {
         const struct mesh_vector *vector = &mesh_vectors[i];
-        zassert_equal(zp_offline_mesh_rx(vector->data, vector->length, true),
-                      vector->reason == ZEPHPACKET_RX_OK, "%s", vector->name);
-        zassert_false(zp_offline_mesh_rx(vector->data, vector->length, false),
-                      "%s failed PHY", vector->name);
+        memset(bytes, 0x55, sizeof(bytes));
+        zassert_equal(zp_offline_mesh_rx(vector->data, vector->length, false, bytes, sizeof(bytes)),
+                      0, "%s failed PHY", vector->name);
+        zassert_equal(zp_offline_mesh_rx(vector->data, vector->length, true, bytes, vector->length - 1),
+                      0, "%s short destination", vector->name);
+        for (size_t j = 0; j < sizeof(bytes); ++j) {
+            zassert_equal(bytes[j], 0x55, "%s wrote after rejection", vector->name);
+        }
+        bool mesh = vector->reason == ZEPHPACKET_RX_OK;
+        zassert_equal(zp_offline_mesh_rx(vector->data, vector->length, true, bytes, vector->length),
+                      mesh ? vector->length : 0, "%s", vector->name);
+        if (mesh) {
+            zassert_mem_equal(bytes, vector->data, vector->length, "%s", vector->name);
+        }
     }
 }
 

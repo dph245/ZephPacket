@@ -1,6 +1,6 @@
 # ADR-0006 – Passive Zephyr-Kandidaten vor der TX-Gerätequalifikation
 
-**Entschieden am 7. Dezember 2026 für die isolierte Review-Etappe.**
+**Entschieden am 7. Dezember 2026 für die isolierte Review-Etappe.** [ADR 0007](0007-phase2-meshcore-rx.md) ersetzt die ursprüngliche Behandlung opaker MeshCore-RX-Payloads. TX-Sperre und Ereignispfad gelten weiter.
 
 Der freigegebene Hostkern bleibt unverändert. Die gepinnte ZInkCore-App wird in einer separaten West-Umgebung gepatcht. Ihre native LBT-Funktion koppelt unter Umständen CAD und TX bereits im Chip. Der Aufrufer kann dabei weder die physische Startfrist absichern noch Abschluss und Funkruhe beweisen. Für die Offline-Kandidaten sperrt der native gemeinsame Treiber den Einstieg in dieses Verfahren. Normale MeshCore-Sendewünsche und der `cad.ceiling`-Pfad enden beide an der Manager-Grenze. `cad.ceiling`, CAD-Probes, Frequenz-/Modulationsvorgaben und RX-Duty-Cycle bleiben in der App erhalten. Sendetiming, CAD→TX und der erzwungene Versand nach `cad.ceiling` sind in diesen Kandidaten absichtlich inaktiv. Eine spätere Wiederaufnahme dieses Verhaltens braucht eine explizite Abbildung vor dem irreversiblen Trigger und dieselbe Airtime-Admission wie regulärer TX. [ADR 0002](0002-gemeinsamer-radio-manager.md)
 

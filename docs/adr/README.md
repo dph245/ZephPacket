@@ -7,6 +7,7 @@
 | [0003](0003-dienste-und-transporte.md) | Entschieden | Logische Dienste und eindeutiger AX.25-L2-Eigentümer |
 | [0004](0004-plattformen-und-rollen.md) | Entschieden | ZInkCore als Basis und sechs Kernprofile |
 | [0005](0005-routingstrategie.md) | Leitentscheidung, Detailentwurf offen | Klassisches Digi vor intelligenter Pfadauswahl |
-| [0006](0006-phase2-offline-kandidaten.md) | Entschieden für Offline-Kandidaten | Passiver Zephyr-Pfad und gesperrter physischer TX |
+| [0006](0006-phase2-offline-kandidaten.md) | TX-Sperre und Ereignispfad gültig | Passiver Zephyr-Pfad und gesperrter physischer TX |
+| [0007](0007-phase2-meshcore-rx.md) | Zur unabhängigen Nachprüfung | MeshCore-RX-Erkennung und unveränderte Dispatcher-Übergabe |
 
 Jeder ADR hält Kontext, Entscheidung, Folgen und offene Detailfragen fest. Bei Änderung einen Nachfolger verlinken und den früheren Beschluss als abgelöst kennzeichnen.
