@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/crc.h>
 
 LOG_MODULE_REGISTER(zp_acceptance, LOG_LEVEL_INF);
 
@@ -49,12 +50,23 @@ void zp_acceptance_ax25(const uint8_t *data, size_t length,
     if (frame.pid_length == 2) {
         snprintf(pid + 2, sizeof(pid) - 2, "%02x", (unsigned)frame.pid[1]);
     }
-    LOG_INF("AX25 uptime_ms=%lld src=%s dst=%s via=%s type=%s pid=%s phy_crc=ok fcs=ok rssi_dbm=%d snr_x4_db=%d info_len=%u",
+    LOG_INF("AX25 uptime_ms=%lld src=%s dst=%s via=%s type=%s pid=%s phy_crc=ok fcs=ok rssi_dbm=%d snr_x4_db=%d info_len=%u wire_len=%u crc32=%08x",
             (long long)observation->uptime_ms, source, destination, path, types[frame.control.type],
             pid, (int)observation->rssi_dbm, (int)observation->snr_x4,
-            (unsigned)frame.information_length);
+            (unsigned)frame.information_length, (unsigned)length,
+            (unsigned)crc32_ieee(data, length));
     if (frame.information_length != 0) {
         LOG_HEXDUMP_INF(frame.information, frame.information_length, "AX25 info (hex/ASCII)");
+    }
+}
+
+void zp_acceptance_bad_ax25_fcs(const uint8_t *data, size_t length,
+                                const struct zp_rx_observation *observation)
+{
+    if (observation) {
+        LOG_INF("AX25 drop uptime_ms=%lld phy_crc=ok fcs=bad wire_len=%u crc32=%08x",
+                (long long)observation->uptime_ms, (unsigned)length,
+                (unsigned)crc32_ieee(data, length));
     }
 }
 

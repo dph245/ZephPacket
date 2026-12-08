@@ -23,6 +23,8 @@ struct zp_rx_observation {
 void zp_acceptance_start(void);
 void zp_acceptance_ax25(const uint8_t *data, size_t length,
                         const struct zp_rx_observation *observation);
+void zp_acceptance_bad_ax25_fcs(const uint8_t *data, size_t length,
+                                const struct zp_rx_observation *observation);
 #endif
 
 #ifdef __cplusplus

@@ -1,12 +1,16 @@
 # Projektstand
 
-Stand 7. Dezember 2026. **Die native SPI-/DIO-Anbindung ist unabhängig offline geprüft.** `main` und der annotierte Tag `phase2-hardware-binding-reviewed` verweisen auf `4d387af4db08ecd2b91ce84d289bb95820861f70`.
+Stand 8. Dezember 2026. **Die native SPI-/DIO-Anbindung ist unabhängig offline geprüft.** `main` und der annotierte Tag `phase2-hardware-binding-reviewed` verweisen auf `4d387af4db08ecd2b91ce84d289bb95820861f70`.
 
 Die am 8. Dezember ausgelesenen Gerätekennungen und die USB-Zuordnung aller drei Heltec V3 stehen im [Laborinventar](LAB.md).
 
+## Phase 2 – Dual-RX mit drei Heltec V3
+
+Heltec 3 ist als zweiter Dual-RX-Observer neben Heltec 1 eingerichtet. Bei 869,525 MHz sendete Heltec 2 elf Referenzframes. Beide Empfänger lieferten je fünf MeshCore- und fünf AX.25-Frames exakt einmal. Beide belegten `phy_crc=ok fcs=bad` für `B01` und verwarfen den Frame. Während der Referenzfolge meldete jeder Empfänger drei `CAD_CLEAR` mit anschließendem Standby. Beide Empfänger bleiben auf dem Laborprofil mit `probe.interval=15`. Das vorherige Profil von Heltec 1 war 869,618 MHz bei 62,5 kHz, SF8, CR 4/8 und CAD-Offset −1. [Abnahme, Firmwarestände und Nachweise](docs/phase2-zephyr/HELTEC_DUAL_RX.md)
+
 ## Phase 2 – Zweiter Heltec als Referenzsender
 
-Der Empfangskandidat mit SX1262-CAD-Fix ist Heltec 1 am physischen USB-Pfad `pci-0000:00:14.0-usb-0:8:1.0-port0`. Installiert ist die Fix-App zu `ff72c2f061973855e9247ac02546e32cc8ab6571` mit SHA-256 `459377238f45f30e70b53726eb1a625734d1d1514ef69157164fb0e09ff1727a`. Die LoRa-TX-Sperre bleibt aktiv. Ausgangsprofil ist 869,618 MHz, 62,5 kHz, SF8, CR 4/8 bei `probe.interval=15`.
+Beim Antennenlauf am 7. Dezember war Heltec 1 der Empfangskandidat mit SX1262-CAD-Fix am physischen USB-Pfad `pci-0000:00:14.0-usb-0:8:1.0-port0`. Installiert war die Fix-App zu `ff72c2f061973855e9247ac02546e32cc8ab6571` mit SHA-256 `459377238f45f30e70b53726eb1a625734d1d1514ef69157164fb0e09ff1727a`. Die LoRa-TX-Sperre war aktiv. Ausgangsprofil war 869,618 MHz, 62,5 kHz, SF8, CR 4/8 bei `probe.interval=15`.
 
 Heltec 2 hängt am physischen USB-Pfad `pci-0000:00:14.0-usb-0:4:1.0-port0`. Die abweichende ROM-Kennung wurde vor der autorisierten Löschung erneut geprüft. Installiert ist das nur auf UART-Befehl sendende Laborimage mit SHA-256 `a2a2aeb7c67c5d041617e8ce7ac795aac781731abb38512157661c5cc1bfa963`. MCUboot ist in beiden Geräten `a17c9d2abf131552b5be8fdf8dc49521b4ca275face3dc777297c8c98e8122a7`.
 

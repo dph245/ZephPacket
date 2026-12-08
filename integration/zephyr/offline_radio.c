@@ -157,12 +157,19 @@ size_t zp_offline_mesh_rx(const uint8_t *frame, size_t length, bool phy_verified
 #if !ZP_RX_ACCEPTANCE
     ARG_UNUSED(observation);
 #endif
-    const zephpacket_rx_protocol protocol = zp_rx_dispatch(frame, length, phy_verified, dst, capacity);
-    if (ZP_DUAL_PASSIVE && protocol == ZEPHPACKET_RX_AX25) {
+    const zephpacket_rx_classification result = zp_rx_dispatch(frame, length, phy_verified,
+                                                              dst, capacity);
+    if (ZP_DUAL_PASSIVE && result.protocol == ZEPHPACKET_RX_AX25) {
         atomic_inc(&candidate.ax25_observed);
 #if ZP_RX_ACCEPTANCE
         zp_acceptance_ax25(frame, length, observation);
 #endif
     }
-    return protocol == ZEPHPACKET_RX_MESHCORE ? length : 0;
+#if ZP_RX_ACCEPTANCE
+    if (ZP_DUAL_PASSIVE && result.reason == ZEPHPACKET_RX_BAD_AX25 &&
+        result.ax25_error == AX25_BAD_FCS) {
+        zp_acceptance_bad_ax25_fcs(frame, length, observation);
+    }
+#endif
+    return result.protocol == ZEPHPACKET_RX_MESHCORE ? length : 0;
 }

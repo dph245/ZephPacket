@@ -23,8 +23,9 @@ struct ReplayRadio : test_support::Radio {
         while (!incoming.empty()) {
             auto frame = std::move(incoming.front());
             incoming.pop_front();
-            if (zp_rx_dispatch(frame.data(), frame.size(), true, dst, size_t(capacity)) ==
-                ZEPHPACKET_RX_MESHCORE) {
+            const auto result = zp_rx_dispatch(frame.data(), frame.size(), true, dst,
+                                               size_t(capacity));
+            if (result.protocol == ZEPHPACKET_RX_MESHCORE) {
                 return int(frame.size());
             }
         }
