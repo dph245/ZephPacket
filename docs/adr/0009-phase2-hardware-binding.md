@@ -1,6 +1,6 @@
 # ADR-0009 – SPI/DIO für RX und CAD-only
 
-**7. Dezember 2026. Basis unabhängig offline geprüft, Heltec-Kandidat zur unabhängigen Review.** Die native Bindung mit der Nacharbeit zu `0b59ede` ist auf `phase2-hardware-binding-reviewed` (`4d387af`) unabhängig geprüft. [ADR 0008](0008-phase2-adapter-offline.md) beschreibt weiterhin das TX-Modell. Dieser ADR präzisiert [ADR 0006](0006-phase2-offline-kandidaten.md) für die native RX-/CAD-Anbindung.
+**7. Dezember 2026. Basis offline geprüft, RX und CAD später auf Heltec erprobt.** Die native Bindung mit der Nacharbeit zu `0b59ede` ist auf `phase2-hardware-binding-reviewed` (`4d387af`) unabhängig geprüft. [ADR 0008](0008-phase2-adapter-offline.md) beschreibt weiterhin das TX-Modell. Dieser ADR präzisiert [ADR 0006](0006-phase2-offline-kandidaten.md) für die native RX-/CAD-Anbindung.
 
 Der gepinnte native Zephyr-LoRa-Treiber bleibt auf jeder Plattform einziger Besitzer der Chipinstanz. App-Aufrufe, CAD, Konfiguration, IRQ-Work und RX-Rearm verwenden dieselbe native Operationssperre. Der Manager bleibt die Grenze für alle App-Sendewünsche. Sein Sendeprofil bleibt geschlossen. Die Firmware enthält die reale CAD-Bindung und den nativen RX-Pfad. Keine neue TX-Hardwarebindung wird eingebunden.
 
@@ -16,13 +16,11 @@ Das Heltec-BLE-Abnahmeprofil aktiviert Diagnose für eindeutig klassifizierte AX
 
 Die Dual-RX-Abnahme verwendet im UART-Log auch den vom Dispatcher gelieferten `AX25_BAD_FCS`-Befund. Die Diagnose protokolliert nach bestätigter LoRa-CRC die Länge und CRC-32 des Payloads. Damit lässt sich eine synthetische Negativkontrolle über beide Empfänger derselben Aussendung zuordnen. Die Abweisung erfolgt weiterhin beim selben Klassifikationsaufruf. [Drei-Heltec-Lauf](../phase2-zephyr/HELTEC_DUAL_RX.md)
 
-Der Sprint zum nativen AX.25-TX prüft den AX.25-UI-Sendeauftrag bis zur modellierten SX1262-TX-Übergabe und zur gemeinsamen Airtime-Buchung. Die Gerätesendefreigabe setzt weiterhin einen zeitlich korrelierten Nachweis von physischem Start, Funkruhe und tokengebundenem Abschluss voraus. [Sprint-2-Befund](../phase2-zephyr/HELTEC_NATIVE_TX.md)
-
-[ADR 0010](0010-heltec-funktionaler-tx-labortest.md) beschreibt den isolierten funktionalen Einzeltest auf Heltec 1 als separaten Gerätekandidaten.
+Für RX und CAD liegen Heltec-Gerätebefunde vor. Der passive Kandidat hält seine TX-Einstiege im Code geschlossen. Der getrennte Heltec-Labortest erreichte für einen AX.25-UI-Auftrag den Chipabschluss und die gemeinsame Airtime-Buchung. Die physische Start- und Endzeit sowie der Empfang dieses Auftrags bleiben offen. [Laborprofil](0010-heltec-funktionaler-tx-labortest.md) · [Sprint-2-Befund](../phase2-zephyr/HELTEC_NATIVE_TX.md)
 
 ## P1-Diagnose für Heltec V3
 
-Nach CAD_ERROR und wiederholtem CONFIG/LOCKED bleibt die Geräteabnahme angehalten. Das separate Diagnoseprofil sichert zwei Erstfehler unter dem bestehenden Chipbesitz. Rohantworten aus dem vorhandenen SPI-Transfer sind von der Chipstatusprüfung und vom freigegebenen IRQ-Wort getrennt. Recovery-Schritte behalten ihre ursprünglichen Rückgabewerte und die Zuordnung zum auslösenden CAD-Token. Die gepinnte Befehlsfolge, Fristprädikate, Fehlerbehandlung und Sperren behalten ihre Bedeutung. Die UART-Ausgabe erfolgt im bestehenden Workqueue-Leser nach Veröffentlichung. Physischer LoRa-TX bleibt gesperrt, Duty-Cycle-RX bleibt deaktiviert. [Diagnose und Geräteverfahren](../phase2-zephyr/SX1262_P1_DIAGNOSIS.md)
+Nach CAD_ERROR und wiederholtem CONFIG/LOCKED wurde der damalige Gerätetest für die Diagnose unterbrochen. Das separate Diagnoseprofil sichert zwei Erstfehler unter dem bestehenden Chipbesitz. Rohantworten aus dem vorhandenen SPI-Transfer sind von der Chipstatusprüfung und vom freigegebenen IRQ-Wort getrennt. Recovery-Schritte behalten ihre ursprünglichen Rückgabewerte und die Zuordnung zum auslösenden CAD-Token. Die gepinnte Befehlsfolge, Fristprädikate, Fehlerbehandlung und Sperren behalten ihre Bedeutung. Die UART-Ausgabe erfolgt im bestehenden Workqueue-Leser nach Veröffentlichung. Physischer LoRa-TX bleibt gesperrt, Duty-Cycle-RX bleibt deaktiviert. [Diagnose und Geräteverfahren](../phase2-zephyr/SX1262_P1_DIAGNOSIS.md)
 
 Der unabhängige Review und der kontrollierte Heltec-Lauf zu `1a634d7` belegen eine erfolgreiche IRQ-Leseübertragung mit `CAD_DONE` und Command-Status 1. Die bestehende Prüfung verwirft den IRQ-Befund und löst die Sperre aus. In der Recovery meldet `GetStatus` `STBY_RC` mit Command-Status 1, den die kombinierte Statusprüfung ebenfalls verwirft. Die Semantik des Statuswerts bleibt laut Datenblatt RFU. Die weiteren Recovery-Schritte sind im ersten Versuch erfolgreich. Die gemessenen Rohwerte und die zeitliche Zuordnung stehen im [Gerätebefund](../phase2-zephyr/SX1262_P1_DIAGNOSIS.md#kontrollierter-gerätelauf-am-7-dezember-2026).
 
@@ -50,7 +48,7 @@ Die LR1110-Recovery läuft unter der Operationssperre bei expliziter Konfigurati
 
 Beim M1 liefert SSD16xx den Fehler von `mipi_dbi_release()` an den Display- und CFB-Aufrufer zurück, sofern der Befehlsversand erfolgreich war. Bei zwei Fehlern bleibt der ursprüngliche Befehlsfehler erhalten. Der SPIM-Pfad blockiert neue SPI3-Transfers bis zur erfolgreichen NSS-Deassertion. SPI2 mit SX1262 besitzt einen eigenen Controllerzustand. Die gepinnte E-Paper-Funktion `mc_display_finalize()` gibt `void` zurück. Bei fehlgeschlagenem Flush oder fehlgeschlagener periodischer Vollaktualisierung übernimmt sie den Bildhash nicht als dargestellt. Ein späterer Renderaufruf kann das Bild erneut ausgeben. Die Logwarnung steht in Builds mit aktiviertem Logging zur Verfügung.
 
-Die RX-/CAD-only-Geräteabnahme bleibt bis zur unabhängigen Nachprüfung gesperrt. Physischer LoRa-TX bleibt geschlossen. [Prüfbefehle](../TEST_STRATEGY.md#nachprüfung-von-7373fbf) · [Hardwareabnahme](../phase2-zephyr/HARDWARE_REVIEW.md)
+Für diese Zwischenrevision war die RX-/CAD-Geräteprüfung bis zur Nachprüfung ausgesetzt. Der Kandidat sperrte physischen LoRa-TX. [Prüfbefehle](../TEST_STRATEGY.md#nachprüfung-von-7373fbf) · [Hardwareabnahme](../phase2-zephyr/HARDWARE_REVIEW.md)
 
 ## Nachprüfung von `ec07e21`
 

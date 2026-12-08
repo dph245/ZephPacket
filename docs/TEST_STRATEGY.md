@@ -2,15 +2,19 @@
 
 ## Nachweise und Grenzen
 
-| Ebene | Nachweis |
-| --- | --- |
-| Native Hosttests | Deterministische Uhr, feste Seeds und unabhängige Bytevektoren für gültige/ungültige Fälle. Native Compiler mit ASan/UBSan, soweit verfügbar. Nicht ausgeführte Sanitizer explizit dokumentieren. |
-| Zephyr-Integration | Isolierte Baseline und Kandidat. Resolved Manifest, Toolchain, Buildoptionen, Boardrevision, Linker-Map und Testlauf speichern. Boardmanifest, vorhandene ZInkCore-Suite und Firmware-Layout nach Baseline erneut prüfen. |
-| Simuliertes Radio | Fake-Radio zeichnet jeden TX-Antrag und physischen TX-Start auf. Deterministische Störungen für TX-Completion, CAD, RX und Reset. Unabhängiger Airtime-Historienprüfer berechnet Maximum jedes gleitenden Fensters. |
-| Geräte- und Clienttests | Nur freigegebene Hardware und Anwendungen. Binäre Mitschnitte, Version, Transport, Profil und Richtung dokumentieren. Qualifikationsstand pro Board, Rolle und Transport ausweisen. |
-| HF und Betrieb | Separate Freigabe vor jeder Aussendung. Erst abgeschirmt oder leitungsgebunden, danach kontrollierter Pilot mit dokumentierter Funkkonfiguration und gesetzlichen Grenzen. Offline-Replay und SDR-Beobachtung sind eigene Nachweise. |
+Hardwaretests sind Teil der laufenden Entwicklung. Wähle die kleinste Prüfung, die den geänderten Pfad und seine relevanten Fehlerfälle abdeckt.
 
-Eine bestandene Phase dokumentiert Commit, Testbefehl, Ergebnis pro Gruppe, Rohbelege, Abweichungen, Restaufgaben und Entscheidung. Statuswerte sind **geplant**, **in Arbeit**, **in Abnahme**, **abgenommen** oder **blockiert**. Historische Nachweise mit Fremd-Firmware werden nicht als erfolgreiche ZephPacket-Abnahme gewertet.
+| Änderung | Passende Prüfung |
+| --- | --- |
+| Dokumentation | Aussagen gegen Quellen und vorhandene Befunde prüfen. |
+| Codec, Klassifikation, Radio Manager | Betroffene CTest-Fälle ausführen. Codec und Radio Manager zusätzlich mit ASan/UBSan prüfen. Unabhängige Bytevektoren und rollierende Airtime-Referenz beibehalten. Bei geänderter RX-Übergabe gültige MeshCore-Frames gegen die gepinnte Baseline wiedergeben. |
+| Board, Treiber, Transport | Auf die betroffene Kombination begrenzter Build und Funktionsprobe am Gerät. Fehlerpfade gezielt mit vorhandenen Host- oder Simulatortests prüfen. Ressourcen prüfen, wenn sich Belegung, Kontaktlimits, Partitionen oder Transportkonfiguration ändern. |
+| Funkverhalten | Funkprofil und Aufbau passend zur Fragestellung wählen und die regulatorischen Bedingungen einhalten. Bei TX-Änderungen die gemeinsame Airtime-Grenze und das Verhalten bei unklarem Sendeausgang prüfen. Physische Start-, Stopp- und Endzeit messen, wenn die Funktion darauf beruht. |
+| Neue oder gemeinsam geänderte Geräteprofile | Betroffene Kombinationen bauen und die beworbenen Funktionen praktisch prüfen. Eine vollständige Matrix ist sinnvoll, wenn die Änderung alle Kombinationen betrifft oder alle neu angeboten werden. |
+
+Ein Gerätetest braucht einen nachvollziehbaren Geräte- und Firmwarestand, den relevanten Aufbau sowie Ergebnis und offene Befunde. Rohtraces und Artefakthashes bei Bedarf sichern, etwa für Timing, schwer reproduzierbare Fehler oder genaue Artefaktvergleiche. Hosttest, Build, Gerätebeobachtung und HF-Messung zeigen jeweils unterschiedliche Eigenschaften. Ein Test gilt für die geprüfte Kombination.
+
+Die folgenden Falllisten und protokollierten Läufe dienen als Referenz für gezielte Prüfungen. Frühere Review-Auflagen, Freigabegrenzen und vollständige Matrizen beziehen sich auf die dokumentierten Kandidaten.
 
 ## Frame- und Legacy-Matrix
 
@@ -58,7 +62,7 @@ Für die spätere Geräteprüfung je Board und Chip-Firmware Trace von SPI/CS, B
 
 ### IRQ-Weckpfad in Zephyr
 
-Für SX1262 und LR1110 die konfigurierte Zeitquelle, Timer-Rundung auf Zephyr-Ticks und den tatsächlichen Weckpfad bis zum Radio-Executor belegen. Ein Trace muss Dispatch, inklusive IRQ-Grenze, gegebenenfalls IRQ-Erfassung und Veröffentlichung, Timer-Weckung, Executor-Aufruf, synchronisierten Tokenabschluss und Terminalergebnis getrennt zeigen. Drei Fälle sind verpflichtend:
+Für SX1262 und LR1110 die konfigurierte Zeitquelle, Timer-Rundung auf Zephyr-Ticks und den tatsächlichen Weckpfad bis zum Radio-Executor belegen. Ein Trace muss Dispatch, inklusive IRQ-Grenze, gegebenenfalls IRQ-Erfassung und Veröffentlichung, Timer-Weckung, Executor-Aufruf, synchronisierten Tokenabschluss und Terminalergebnis getrennt zeigen. Für Änderungen an diesem Zeitvertrag sind drei Grenzfälle relevant:
 
 1. Der Timer weckt den Executor zuerst an der Grenze. Die Entscheidung bleibt offen.
 2. Der IRQ wird am letzten zulässigen Tick erfasst. Der spätere Executor-Poll übernimmt das physische TX-Ende auch ohne IRQ-Benachrichtigung.
@@ -73,7 +77,7 @@ Der Fake-Radio-Test prüft die Aufrufreihenfolge und einen um einen Tick verspä
 - **WA8DED/XPacket:** direkte COM-Verbindung mit festgeschriebener XPacket-Version, Initialisierung, Polling, Speichern/Neustart, Connect, binäre Nutzdaten in beide Richtungen, Disconnect, Rx-/Host-Reconnect und unterbrochene Gegenstelle. Anschluss optionaler Bridges separat bewerten.
 - **Gleichzeitigkeit:** je belegter Kombination mindestens einen vollständigen MeshCore-Ablauf parallel zu AX.25-Datenverkehr, danach Verbindung und Besitzwechsel. Ein AX.25-Rufzeichen erzeugt pro Paket höchstens die zum aktiven L2 gehörige Antwort. FCS, Protokollbytes und Fehlergrenzen bleiben auch unter Transport-Backpressure erhalten.
 
-**Heltec V3.** Die Pflichtmatrix enthält einen Dual-Companion mit BLE und einen mit Wi-Fi. In beiden Builds gleichzeitig über den gewählten Transport MeshCore Companion und den aktiven AX.25-Dienst ausüben. Die aufgelöste Kconfig und Linker-Map müssen den Ausschluss des jeweils anderen drahtlosen Stacks belegen. USB/Serial wird je Hardware separat geprüft. Der kombinierte Build erhält erst bei vollständiger Protokollintegration und gemessenen RAM-, Flash-, Heap- und Stackreserven eine optionale Abnahme. [Heltec-Buildmatrix](RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
+**Heltec V3.** BLE und Wi-Fi bleiben getrennte Zielprofile. Änderungen an einem Transport dort prüfen. Änderungen an gemeinsamem Routing, beiden Diensten oder der Ressourcenaufteilung können beide Profile betreffen. Ein kombinierter Build bleibt optional. [Heltec-Buildmatrix](RESOURCE_BUDGET.md#heltec-v3-buildmatrix)
 
 ## Offline-Kandidaten reproduzieren
 
@@ -132,7 +136,7 @@ Die Offline-Adapterentwicklung auf `codex/phase2-active-adapters` wurde mit simu
 
 ## Hardwareabnahme nach dem isolierten Review
 
-Für die Abnahme nach separater Freigabe je ein dediziertes Heltec V3, M1 und T1000-E mit dokumentierter Board- und Chiprevision verwenden. Am T1000-E zusätzlich die LR1110-Firmwareversion erfassen. Eine passive Runde mit kontrolliertem Eingangssignal und nach Fehlerart markiertem Testkorpus beginnt vor aktiven Tests. Aktiver TX erfolgt erst nach Implementierung und Review des chipgebundenen Pfads in einem abgeschirmten oder leitungsgebundenen Messaufbau mit geeignetem Abschluss. Für jede Kombination Baseline und Kandidat aus demselben Pin und passendem Transport, beim Heltec getrennt BLE und Wi-Fi, gegenüberstellen.
+Diese Fallliste stammt aus dem isolierten Review. Für aktuelle Treiberänderungen die betroffenen Messschritte und das passende Boardprofil wählen. Die Messung physischer TX-Grenzen kann einen abgeschirmten oder leitungsgebundenen Aufbau mit Abschluss, Dämpfung und RF-Detektor erfordern.
 
 | Messschritt | Abnahmekriterium |
 | --- | --- |
@@ -142,7 +146,7 @@ Für die Abnahme nach separater Freigabe je ein dediziertes Heltec V3, M1 und T1
 | Zephyr-Weckung | Unter normaler und hoher Last jeweils IRQ am letzten erlaubten Tick, verspäteten IRQ und fehlenden IRQ reproduzieren. Heltec mit 10.000 Ticks/s, nRF-Targets mit 32.768 Ticks/s prüfen. Letzter zulässiger Capture muss vor der Manager-Entscheidung sichtbar sein. Fehlt er, folgt genau ein Abschluss nach der Grenze mit voller Reservierung. |
 | Betrieb und Ressourcen | Start mit unbekannter Airtime, Profilwechsel, Rückkehr aus Fehlern und administrative TX-Einstiege mit unabhängiger Intervallrechnung prüfen. Bei BLE-Meldungsverkehr bzw. Wi-Fi-Reconnect und vollen Kontaktlisten Heap-Tiefstand und Stack-Hochwasser messen. Wiederholungen und Belastungsfenster vorab pro Board festschreiben und zusammen mit Rohtraces und Revisionsdaten ablegen. |
 
-Ein nicht qualifizierbarer Start-, Stopp-, Konfigurations- oder Zeitnachweis hält den physischen TX-Einstieg des betroffenen Kandidaten geschlossen. Die abschließende Geräte-, HF- und Anwenderabnahme bleibt offen.
+Ein offener Start-, Stopp-, Konfigurations- oder Zeitbefund bleibt als Grenze der jeweiligen Funktion dokumentiert. Der passive Kandidat hält seine TX-Einstiege geschlossen.
 
 ## Offline-Abnahme der aktiven Adapter
 
@@ -192,7 +196,7 @@ Die P2-Regressionen prüfen `ClearIrqStatus` bei 200, 6.900, 7.000 und 7.200 µs
 
 ## Hardwareabnahme der aktiven Adapter
 
-Der folgende Ablauf ist für dedizierte Prüfgeräte mit gesonderter Freigabe vorgesehen. Ergebnisdaten pro Boardrevision, Chip-/LR1110-Firmwareversion, Transport, Profil, Temperatur und Versorgung protokollieren. Für aktive Schritte einen abgeschirmten oder leitungsgebundenen Aufbau mit Abschluss, Dämpfung und unabhängigem RF-Detektor verwenden. Die acht aktuellen Images bleiben passive Kandidaten.
+Dieser Messplan dient als Referenz für die vollständige Charakterisierung der TX-Zeitgrenzen. Verwende die zur Fragestellung passenden Schritte. Die damaligen acht Images waren passive Kandidaten.
 
 1. **Messkette kalibrieren.** SPI-CS/MOSI/MISO, BUSY, DIO, RF-Switch/PA, RF-Hüllkurve und GPIO-Marker des Executors auf eine gemeinsame Trace-Zeitbasis legen. Offset, Drift, Abtastrate und Messunsicherheit bestimmen. Für jede Board-/Transportkombination im fertigen Devicetree die IRQ-, SPI- und BUSY-Leitungen und die RF-Schaltlogik mit dem Schaltplan abgleichen.
 2. **Geschlossenen Kandidaten prüfen.** RX-Korpus einschließlich CRC- und SPI-Fehler, Dauer-RX und RX-Duty-Cycle zuführen. Normale Sendewünsche, `cad.ceiling`, Diagnose, Testträger, Profilwechsel, Reconnect und Start mit unbekannter Airtime auslösen. Null RF, null physische TX-Kommandos und bytegleiche gültige MeshCore-RX-Zustellung fordern.
@@ -201,7 +205,7 @@ Der folgende Ablauf ist für dedizierte Prüfgeräte mit gesonderter Freigabe vo
 5. **Stopp und Negativbeleg prüfen.** Natürliches Ende unmittelbar vor, während und nach Standby, fehlgeschlagenen Stopp, Reset und verspäteten alten IRQ gezielt erzeugen. Einen vor Übergabe abgewehrten Handoff am SPI-/RF-Trace positiv belegen. Einen unklaren Handoff mit voller Reservierung erwarten. Befundübernahme und Bestätigung von Funkruhe als getrennte Ergebnisse auswerten. Den Zeitstempel für T1 gegen den letzten physisch belegten Teil der RF-Hüllkurve abgleichen und Zeitdomänenwechsel in bereits ausgegebenen T1-Bezügen prüfen.
 6. **Weckung und Last prüfen.** Für Heltec 10.000 und nRF 32.768 Zephyr-Ticks/s unter normaler und hoher Last den letzten zulässigen IRQ, den ersten verspäteten IRQ und den Fall ohne IRQ reproduzieren. Dispatch, Cutoff, Capture, Executor-Poll und Terminalergebnis mitloggen. Fehlender IRQ muss genau einen Abschluss strikt nach dem Cutoff ergeben. Heap-Tiefstand, Stack-Hochwasser sowie die rollierenden Airtime-Fenster unter Transportlast mit vollen Kontaktlisten separat messen.
 
-Den ersten widersprüchlichen Befund mit Rohtrace und Revision dokumentieren. Eine betroffene Kombination bleibt bis zum Nachweis und zur gesonderten Freigabe physisch gesperrt.
+Widersprüchliche Timing- oder Stoppbefunde mit Trace und Revision dokumentieren. Ergebnisse nur für die geprüfte Funktion und Kombination ausweisen.
 
 
 ## Native SPI-/DIO-Kandidaten reproduzieren

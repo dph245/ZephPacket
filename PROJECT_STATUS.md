@@ -1,8 +1,15 @@
 # Projektstand
 
-Stand 8. Dezember 2026. **Die native SPI-/DIO-Anbindung ist unabhängig offline geprüft.** `main` und der annotierte Tag `phase2-hardware-binding-reviewed` verweisen auf `4d387af4db08ecd2b91ce84d289bb95820861f70`.
+Stand 8. Dezember 2026.
 
-Die am 8. Dezember ausgelesenen Gerätekennungen und die USB-Zuordnung aller drei Heltec V3 stehen im [Laborinventar](LAB.md).
+- **Umgesetzt:** Portabler AX.25-Codec, PHY-geprüfte RX-Klassifikation, Radio Manager und native SPI-/DIO-Anbindung für RX und CAD. Die Treiberbasis `4d387af` wurde offline geprüft. Der folgende Heltec-Entwicklungsstand ergänzt die Gerätebefunde.
+- **Am Heltec belegt:** Zwei BLE-Dual-RX-Observer lieferten je fünf MeshCore- und fünf AX.25-Referenzframes bytegenau einmal und verwarfen einen AX.25-FCS-Fehler bei gültiger LoRa-CRC. Der AX.25-UI-Einzelauftrag auf Heltec 1 erreichte SX1262-Chipabschluss, konservative Airtime-Buchung und gemeldeten RX-Rearm. [Dual-RX-Lauf](docs/phase2-zephyr/HELTEC_DUAL_RX.md) · [TX-Laborlauf](docs/phase2-zephyr/HELTEC_NATIVE_TX.md)
+- **Offen:** Observer-Zustellung des nativen Einzelauftrags und nachfolgender MeshCore-Empfang im selben Lauf. Physische TX-Zeitmessung, regulärer MeshCore-/AX.25-TX, KISS und WA8DED stehen aus. Die passiven Images sperren TX im Code. Das separate Heltec-Laborimage erlaubt den gebundenen Einzelauftrag. Weitere Boards und Profile schrittweise nach benötigter Funktion prüfen. [Roadmap](ROADMAP.md)
+- **Labor:** Heltec 1 trägt das TX-Laborimage. Heltec 2 und 3 sind RX-Observer. USB-Zuordnung und Gerätekennungen stehen im [Laborinventar](LAB.md).
+
+## Entwicklungs- und Prüfverlauf
+
+Die folgenden Abschnitte halten Befunde und Prüfbedingungen der jeweiligen Revision fest. Alte Review- und Freigabegrenzen beschreiben diese Etappen. Für neue Änderungen gilt die [aktuelle Teststrategie](docs/TEST_STRATEGY.md#nachweise-und-grenzen).
 
 ## Phase 2 – Nativer AX.25-TX auf Heltec V3
 
@@ -38,7 +45,7 @@ Das unabhängige Review hat `1a634d731480beab6a901793192db9e18f08e170` für eine
 
 ## Phase 2 – Erste kontrollierte Geräteabnahme
 
-Der Entwicklungsbranch `codex/phase2-heltec-acceptance` bereitet die gemeinsame Heltec-V3-Abnahme vor. Der zusätzliche RX-Recovery-Befund trifft auf `4d387af` zu. Der native SX1262-/LR1110-Treiber kann RX/CAD nach einem Fehler asynchron sperren. Der Companion übersprang bei unveränderten Parametern die Neukonfiguration, obwohl der Treiber sie voraussetzte. Beide Cache-Shortcuts fragen jetzt die unter dem Treiber-Mutex geprüfte Gültigkeit ab. Der bestehende Wartungslauf stößt bei gesperrtem RX die vorhandene Wiederanlaufsequenz mit mindestens einer Sekunde Abstand zwischen Wartungsversuchen an. Der Treiber gibt RX/CAD erst nach bestätigter Recovery und erfolgreicher Konfiguration frei. [ADR 0009](docs/adr/0009-phase2-hardware-binding.md#heltec-abnahmekandidat-und-rx-recovery)
+Der Entwicklungsbranch `codex/phase2-heltec-acceptance` bereitete die erste Heltec-V3-Geräteprüfung vor. Der zusätzliche RX-Recovery-Befund trifft auf `4d387af` zu. Der native SX1262-/LR1110-Treiber kann RX/CAD nach einem Fehler asynchron sperren. Der Companion übersprang bei unveränderten Parametern die Neukonfiguration, obwohl der Treiber sie voraussetzte. Beide Cache-Shortcuts fragen jetzt die unter dem Treiber-Mutex geprüfte Gültigkeit ab. Der bestehende Wartungslauf stößt bei gesperrtem RX die vorhandene Wiederanlaufsequenz mit mindestens einer Sekunde Abstand zwischen Wartungsversuchen an. Der Treiber gibt RX/CAD erst nach bestätigter Recovery und erfolgreicher Konfiguration frei. [ADR 0009](docs/adr/0009-phase2-hardware-binding.md#heltec-abnahmekandidat-und-rx-recovery)
 
 Der Kandidat `heltec-acceptance` verwendet MCUboot, den bestehenden MeshCore-BLE-Companion mit 120 Kontakten und das Dual-RX-Profil. USB gibt die klassifizierten AX.25-Frames mit bestätigter FCS und Empfangsmetadaten aus. Der getrennte BLE-Prüfclient liest bestehende Companion-Daten. Der Offline-Generator erzeugt einen synthetischen AX.25-UI-Frame mit `HELLO ZEPHPACKET`. [Anleitung und Referenzsender](docs/phase2-zephyr/HELTEC_ACCEPTANCE.md) · [Prüfsummen](docs/phase2-zephyr/heltec-acceptance.sha256)
 
@@ -47,7 +54,7 @@ Der Kandidat `heltec-acceptance` verwendet MCUboot, den bestehenden MeshCore-BLE
 | Host und simulierte Fehler | CTest 7/7 in Release und 7/7 mit ASan/UBSan. RX-Recovery reproduziert den Cachefehler auf `4d387af`. Mit der Korrektur bestehen SX1262- und LR1110-Recovery-Modelle auch mit ASan/UBSan. Gezielte native CAD- und LR1110-Harnesses bestanden. |
 | MeshCore-Regression | Gepinnter RX-Replay 270/270. Gültige MeshCore-Frames bleiben bei der Übergabe bytegleich und einmalig. BLE-Abfragen und Reconnect wurden mit simuliertem GATT geprüft. |
 | Build und statische Prüfung | Drei Heltec-BLE-Builds. Der Abnahme-Build hat 120 Kontakte, ausgeschaltetes Duty-Cycle-RX, BLE und UART-Diagnose. Das App-ELF enthält die Sperren für native TX-Aufrufe und die physischen SX1262-TX-Einstiege. |
-| Geräte und HF | Die unabhängige Review des neuen Branches und die Geräteabnahme mit dem Product Owner stehen aus. BLE/USB im Betrieb, tatsächlicher AX.25- und MeshCore-Empfang, Wiederanlauf unter Gerätefehlern, Funkruhe und Ressourcen unter Last bleiben Gegenstand dieser Abnahme. |
+| Geräte und HF | Dieser Zwischenstand enthielt nur Offline-Befunde. BLE/USB im Betrieb, tatsächlicher AX.25- und MeshCore-Empfang, Wiederanlauf unter Gerätefehlern, Funkruhe und Ressourcen unter Last bleiben Gegenstand dieser Abnahme. |
 
 [Prüfbefehle und Grenzen](docs/TEST_STRATEGY.md#heltec-ble-abnahmekandidat)
 
@@ -55,7 +62,7 @@ Der Kandidat `heltec-acceptance` verwendet MCUboot, den bestehenden MeshCore-BLE
 
 Die gezielte Nacharbeit zu `0b59edebf99cee9a9f23da64729d0489f683ac2a` steht auf `codex/phase2-hardware-binding` zur unabhängigen Nachprüfung. Der LR1110 erhält den aus `HEADER_ERROR` abgeleiteten Pufferkorrekturbedarf über getrennte IRQ-Durchläufe derselben RX-Operation. Der SSD16xx reicht BUSY-GPIO-Lesefehler weiter. Bei betroffenem Flush oder Vollrefresh bleibt der Bildcache bis zur erfolgreichen Wiederherstellung ungültig. [ADR 0009](docs/adr/0009-phase2-hardware-binding.md) · [Prüfnachweise](docs/TEST_STRATEGY.md#nacharbeit-zu-0b59ede)
 
-Beide permanenten Regressionen reproduzieren den jeweiligen Fehler auf `0b59ede` und bestehen auf der Korrektur. `AGENTS.md` hält die Lebensdauer des LR1110-Korrekturzustands und die Weitergabe negativer SSD16xx-BUSY-Lesewerte fest.
+Beide permanenten Regressionen reproduzieren den jeweiligen Fehler auf `0b59ede` und bestehen auf der Korrektur.
 
 | Prüfung | Ergebnis |
 | --- | --- |
@@ -79,7 +86,7 @@ Auf `codex/phase2-hardware-binding` steht die Nacharbeit zu `2de027f897cf19aca93
 | Companion-Builds | 16/16 Varianten für M1, T1000-E, Heltec BLE und Heltec Wi-Fi. [Ressourcen und ELF-Sperrbelege](docs/RESOURCE_BUDGET.md#nachprüfung-von-2de027f) |
 | Gerätegrenze | RX-/CAD-only bleibt bis zur unabhängigen Nachprüfung zurückgestellt. Physischer LoRa-TX bleibt gesperrt. Gerätezugriff, Flashen und HF waren nicht Teil des Prüfstands. |
 
-`AGENTS.md` hält vollständige LR1110-Recovery, selektiven IRQ-Clear und M1-Cache-Invalidierung dauerhaft fest. [Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-2de027f)
+[Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-2de027f)
 
 ### Historischer Prüfstand zur Review von 7373fbf
 
@@ -94,7 +101,7 @@ Auf `codex/phase2-hardware-binding` steht die Nacharbeit zur unabhängigen Revie
 | Companion-Builds | 16/16 Varianten für M1, T1000-E, Heltec BLE und Heltec Wi-Fi, beide Profile und beide Ring-Modi. [Ressourcen und ELF-Nachweise](docs/RESOURCE_BUDGET.md#nachprüfung-von-7373fbf) |
 | Gerätegrenze | Die RX-/CAD-only-Abnahme bleibt bis zur unabhängigen Review gesperrt. Physischer LoRa-TX bleibt gesperrt. Diese Nacharbeit lief vollständig offline. |
 
-`AGENTS.md` hält die LR1110-Status- und Recovery-Regeln sowie die M1-Displayfehlerweitergabe dauerhaft fest. [Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-7373fbf)
+[Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-7373fbf)
 
 ### Historischer Prüfstand zur Review von ec07e21
 
@@ -109,7 +116,7 @@ Die Nacharbeit zu `ec07e217cae7e7e3c507587fbecd362af46d46b5` steht auf `codex/ph
 | Companion-Builds | 16/16 Varianten für M1, T1000-E, Heltec BLE und Heltec Wi-Fi, beide Profile und beide Ring-Modi. [Ressourcen und ELF-Nachweise](docs/RESOURCE_BUDGET.md#nachprüfung-des-lr1110-kandidaten-gegen-ec07e21) |
 | Gerätegrenze | Die RX-/CAD-only-Abnahme bleibt zurückgestellt. Physischer LoRa-TX bleibt gesperrt. Es gab keinen Gerätezugriff, kein Flashen und keine HF-Aussendung. |
 
-`AGENTS.md` hält den Routingbeleg und die NSS-Besitzgrenze einschließlich Wiederherstellung als dauerhafte Regeln fest. [Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-ec07e21)
+[Prüfbefehle, Revisionen und Toolchain](docs/TEST_STRATEGY.md#nachprüfung-von-ec07e21)
 
 ## Phase 2 – Nachprüfung der Offline-Adapter
 
@@ -123,7 +130,7 @@ Die Korrektur der beiden P2-Befunde aus der unabhängigen Review von `d48edee617
 | Zephyr-Simulator | 14/14 je Profil auf `native_sim/native/64`, auch im getrennten Simulatorlauf mit ASan/UBSan. Passive Referenz separat 6/6 je Profil. |
 | Companion-Targets | Acht Pristine-Builds, 16/16 Prüfsummen des Review-Manifests und 12/12 passive App-Hashes. Alle vier Heltec-App-/MCUboot-Paare und die zugehörigen Konfigurationen sind im frischen Paarvergleich bytegleich. Keine Simulatoradapter-Symbole in den acht Apps. [Artefaktvergleich](docs/RESOURCE_BUDGET.md#adapter-reviewstand-gegen-die-passive-freigabe) |
 
-Physischer LoRa-TX bleibt gesperrt. Die isolierte SPI-/DIO-Gerätebindung setzt die unabhängige Freigabe voraus. AGENTS.md hält die Trennung von Auftragsabschluss und Hardwarewiederherstellung sowie den operationsbezogenen Zeitbezug fest. [Prüfbefehle und Plattform](docs/TEST_STRATEGY.md#offline-abnahme-der-aktiven-adapter)
+Dieser Offline-Stand enthielt keinen physischen TX-Pfad. Er belegte die Trennung von Auftragsabschluss und Hardwarewiederherstellung sowie den operationsbezogenen Zeitbezug. [Prüfbefehle und Plattform](docs/TEST_STRATEGY.md#offline-abnahme-der-aktiven-adapter)
 
 ## Phase 2 – SX1262 und LR1110 im Zephyr-Simulator
 
@@ -194,7 +201,7 @@ Die dritte unabhängige Review zu `564fc4c4386284f1e46becda3a94684de5dac421` bes
 | Unabhängige Airtime-Rechnung | Seed `0x2ad15eed`, 934 Annahmen mit je einem Terminalergebnis. Vor Schluss-Reset 72 gesendet, 57 unklar und 801 sicher ausgeblieben. Über 129 RF-Intervalle ergeben sich maximal 95/100 µs und 130/130 µs Fensterbelegung. Die separate lineare Buchungshistorie bestätigt die Admission bei jedem Start. Die maximale Wartezeit im freien Kanal beträgt 22 µs bei einer Testgrenze von 65 µs. |
 | Adapter-Machbarkeit | Die dokumentierten SPI-, IRQ- und Standby-Bausteine beider Chips tragen den Entwurf. Die Race-Grenze zwischen Funkende und Standby, PA-Abregelung, ursprünglicher Zeitstempel und Verhalten bei Chip-/SPI-Fehlern erfordern Geräte-Traces. Zephyr-Integration, Geräte-, HF- und Anwenderabnahme stehen aus. [SX1262 und LR1110](docs/TEST_STRATEGY.md#tx-stopp-auf-sx1262-und-lr1110) |
 
-Geprüft auf Linux x86_64 mit GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1 und Python 3.13.5. Die zusätzliche Callback-Adresse erhöht die Managergröße gegenüber `564fc4c` hier von 4.672 auf 4.680 B. `AGENTS.md` verlangt dauerhaft die Synchronisation von Funkstopp, IRQ-Erfassung und Ausschluss weiterer Trigger für dasselbe Token.
+Geprüft auf Linux x86_64 mit GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1 und Python 3.13.5. Die zusätzliche Callback-Adresse erhöht die Managergröße gegenüber `564fc4c` hier von 4.672 auf 4.680 B.
 
 ```bash
 cmake -S . -B /tmp/zephpacket-stop-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-Werror
@@ -386,4 +393,4 @@ Die drei Dateien unter [Evaluierung](Evaluierung/README.md) bleiben als Forschun
 | AX.25-Legacy-Interop | 1A setzt sechs Via-Felder, beide reservierten Bits und einen bytegetreuen PID-Escape um. Die Funkinteroperabilität mit unveränderten Peers und Unterstützung weiterer Controls bleiben später zu prüfen. |
 | Dienste auf einem Board | Primär getrennte Heltec BLE-/Wi-Fi-Builds mit gleichzeitigem Zugriff auf beide Protokolle je Haupttransport. USB-Zuordnung und tatsächliche Ressourcen je Board messen. Die kombinierte Variante ist eine spätere Option ohne verpflichtende Abnahme. |
 | XPacket und COM-Bridge | Direkt über USB/Serial qualifizieren. Bridge gesondert nach Clientbedarf, Framing und Latenz bewerten. |
-| Intelligentes Routing und NET/ROM | Modell, Nutzen, Overhead und Interoperabilität sind Forschungsfragen der Phase 6. Aktive Routing-/Messframes brauchen einen eigenen ADR und eine HF-Freigabe. |
+| Intelligentes Routing und NET/ROM | Modell, Nutzen, Overhead und Interoperabilität sind Forschungsfragen der Phase 6. Aktive Routing-/Messframes unterliegen dem gemeinsamen Airtime-Pfad und den Bedingungen des Funkprofils. |

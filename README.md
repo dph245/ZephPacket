@@ -1,14 +1,14 @@
 # ZephPacket
 
-ZephPacket ist eine geplante Zephyr-Funkplattform für MeshCore und klassisches AX.25 Packet Radio. Beide Protokolle sollen auf demselben LoRa-Kanal mit ihrem jeweiligen Wireformat arbeiten. Ein gemeinsamer Radio Manager koordiniert Empfang, Sendezugriff und Airtime. Vorhandene MeshCore-Companions und -Repeater sollen im bisherigen Netz weiterarbeiten können. Die Koexistenz mit unveränderten Geräten gehört zur Abnahme.
+ZephPacket ist ein experimentelles Zephyr-Projekt für MeshCore und klassisches AX.25 Packet Radio auf LoRa-Hardware. Beide Protokolle sollen auf demselben LoRa-Kanal mit ihrem jeweiligen Wireformat arbeiten. Ein gemeinsamer Radio Manager koordiniert Empfang, Sendezugriff und Airtime. Vorhandene MeshCore-Companions und -Repeater sollen im bisherigen Netz weiterarbeiten können. Unveränderte Geräte dienen als Gegenstellen für Kompatibilitätstests.
 
 ZInkCore ist die technische Basis. Der AX.25-Stack entsteht eigenständig nach öffentlichen Spezifikationen. AXLoRaTNC dient als externe Gegenstation. MeshCore-Apps, XPacket, LinBPQ/BPQ32 und LinFBB sind Interoperabilitätsziele. Mailbox und BBS laufen auf externen Hosts.
 
-Die ersten Zielgeräte sind Heltec V3, ThinkNode M1 und SenseCAP T1000-E. Companion, Digipeater und Dual-Repeater werden aus derselben Codebasis gebaut. Ein späterer Observer soll beide Protokolle passiv erfassen.
+Die ersten Zielgeräte sind Heltec V3, ThinkNode M1 und SenseCAP T1000-E. Die aktuelle Geräteintegration konzentriert sich auf Companion und passiven Dual-RX.
 
 ## Projektstand
 
-Der erste AX.25-Codec ist als eigenständige C99-Bibliothek umgesetzt. Funkintegration, Geräte- und Mischbetriebsabnahme stehen aus. [Wiedereinstieg](PROJECT_STATUS.md) · [Roadmap](ROADMAP.md)
+Der AX.25-Codec, der RX-Klassifikator und der gemeinsame Radio Manager sind umgesetzt. Auf Heltec V3 sind MeshCore-/AX.25-Empfang und CAD mit Referenzframes geprüft. Ein AX.25-UI-Laborauftrag erreichte den Chipabschluss mit Airtime-Buchung. Der Empfang dieses Auftrags, regulärer Mischbetrieb mit TX und die geplanten Hostdienste stehen aus. [Wiedereinstieg](PROJECT_STATUS.md) · [Roadmap](ROADMAP.md)
 
 ## Native Linux-Hosttests
 
@@ -28,5 +28,5 @@ Für die Sanitizer-Prüfung ein separates Buildverzeichnis mit `-DZEPHPACKET_SAN
 | Module, Betriebsprofile, Funkplanung | [Architektur](docs/ARCHITECTURE.md) |
 | AX.25, MeshCore, KISS und WA8DED | [Protokolle](docs/PROTOCOLS.md) · [Transporte](docs/TRANSPORTS.md) |
 | Digi, dynamische Pfadauswahl und NET/ROM | [Routing](docs/ROUTING.md) |
-| Abnahmematrix und Speichergrenzen | [Teststrategie](docs/TEST_STRATEGY.md) · [Ressourcenbudget](docs/RESOURCE_BUDGET.md) |
+| Funktionsprüfungen und Speichergrenzen | [Teststrategie](docs/TEST_STRATEGY.md) · [Ressourcenbudget](docs/RESOURCE_BUDGET.md) |
 | Entwicklung, Lizenz und Herkunft | [AGENTS.md](AGENTS.md) · [Lizenzierung](docs/LICENSING.md) · [Architekturentscheidungen](docs/adr/README.md) |
