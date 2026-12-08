@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include <zephyr/ztest.h>
 #include "active/adapter.h"
+#include "rx_dispatch.h"
 
 enum { start_us = 1000, air_us = 4000, slack_us = 2000, cad_us = 1000 };
 
@@ -15,6 +16,9 @@ struct model {
     uint64_t token;
     uint32_t irq;
     uint16_t dio_mask;
+    const uint8_t *expected_frame;
+    size_t expected_length;
+    uint32_t airtime_us;
     unsigned tx_calls;
     unsigned standby_calls;
     bool quiet;
@@ -219,21 +223,25 @@ static enum zp_sim_trigger tx(void *context, uint64_t token, const uint8_t *fram
 {
     zassert_equal_ptr(context, &m);
     zassert_true(m.adapter.capture_open);
-    zassert_equal(length, 1);
-    zassert_equal(frame[0], 0x42);
-    zassert_equal(airtime, air_us);
+    zassert_equal(length, m.expected_length);
+    zassert_mem_equal(frame, m.expected_frame, length);
+    zassert_equal(airtime, m.airtime_us);
     zassert_equal(m.dio_mask, m.chip.type == ZP_SX1262 ? 0x0201 : 0x0404);
     m.tx_calls++;
     m.token = token;
     m.dispatch = zp_zephyr_now_us();
-    m.end = m.dispatch + air_us;
+    m.end = m.dispatch + m.airtime_us;
     m.standby = m.trigger == ZP_SIM_BLOCKED;
     return m.trigger;
 }
 
-static void setup(enum zp_chip type)
+static void setup_profile(enum zp_chip type, const uint8_t *expected_frame, size_t expected_length,
+                          uint32_t airtime_us, zp_radio_band band, uint8_t protocols)
 {
     memset(&m, 0, sizeof(m));
+    m.expected_frame = expected_frame;
+    m.expected_length = expected_length;
+    m.airtime_us = airtime_us;
     m.chip = (struct zp_sim_chip){
         .type = type, .context = &m, .transfer = transfer, .dio_low = dio_low,
         .rf_quiet = rf_quiet, .configure = configure, .tx = tx,
@@ -242,16 +250,23 @@ static void setup(enum zp_chip type)
     m.trigger = ZP_SIM_STARTED;
     const struct zp_sim_bounds bounds = {
         .cad_min_us = 100, .cad_max_us = 500, .cad_timeout_us = cad_us,
-        .start_us = start_us, .irq_slack_us = slack_us, .airtime_us = air_us,
+        .start_us = start_us, .irq_slack_us = slack_us, .airtime_us = airtime_us,
     };
     const zp_radio_driver driver = zp_sim_adapter_init(&m.adapter, &m.chip, bounds);
     const zp_radio_config config = {
-        .bands = {{.window_us = 8000, .limit_us = 7000}},
+        .bands = {band},
         .cad_backoff_us = 500, .cad_timeout_us = cad_us, .tx_irq_slack_us = slack_us,
     };
     zassert_true(zp_radio_init(&m.radio, driver, &m.adapter, config,
-                             (zp_radio_profile){.id = 1, .protocols = 1}, zp_zephyr_now_us()));
+                             (zp_radio_profile){.id = 1, .protocols = protocols}, zp_zephyr_now_us()));
     zassert_false(zp_radio_faulted(&m.radio));
+}
+
+static void setup(enum zp_chip type)
+{
+    static const uint8_t frame = 0x42;
+    setup_profile(type, &frame, sizeof(frame), air_us, (zp_radio_band){8000, 7000},
+                  BIT(ZP_RADIO_MESHCORE));
     k_sleep(K_MSEC(9));
 }
 
@@ -324,6 +339,71 @@ static void timer_edge(struct k_timer *timer)
     ARG_UNUSED(timer);
     zassert_true(k_is_in_isr());
     terminal_edge(true);
+}
+
+ZTEST(chip_adapter, test_sx1262_ax25_ui_and_shared_airtime)
+{
+    /* Independent bytes from tools/ax25_ui_payload.py with its default addresses. */
+    static const uint8_t wire[] = {
+        0xb4, 0xa0, 0xa4, 0xb0, 0x40, 0x40, 0xe0, 0xb4, 0xa0, 0xa8, 0x8a, 0xa6,
+        0xa8, 0x61, 0x03, 0xf0, 0x48, 0x45, 0x4c, 0x4c, 0x4f, 0x20, 0x5a, 0x45,
+        0x50, 0x48, 0x50, 0x41, 0x43, 0x4b, 0x45, 0x54, 0xb6, 0x07,
+    };
+    static const uint8_t mesh[] = {0x3e, 0x00, 'R', 'X'};
+    static const uint8_t text[] = "HELLO ZEPHPACKET";
+    const ax25_frame ui = {
+        .addresses = {{.callsign = "ZPRX", .callsign_length = 4, .address_flag = true},
+                      {.callsign = "ZPTEST", .callsign_length = 6}},
+        .address_count = 2, .control = {.type = AX25_UI}, .pid = {0xf0}, .pid_length = 1,
+        .information = text, .information_length = sizeof(text) - 1,
+    };
+    uint8_t frame[sizeof(wire)];
+    size_t length;
+    zassert_equal(ax25_encode(&ui, frame, sizeof(frame), &length), AX25_OK);
+    zassert_equal(length, sizeof(wire));
+    zassert_mem_equal(frame, wire, length);
+
+    /* LoRa airtime for 34 bytes at BW62.5/SF8/CR4/8 with 32 preamble symbols. */
+    const uint32_t ui_airtime_us = 476160;
+    const zp_radio_band band = {.window_us = 1000000, .limit_us = 600000};
+    setup_profile(ZP_SX1262, wire, sizeof(wire), ui_airtime_us, band,
+                  BIT(ZP_RADIO_MESHCORE) | BIT(ZP_RADIO_AX25));
+    k_sleep(K_USEC(band.window_us + 1000));
+    zp_radio_step(&m.radio, zp_zephyr_now_us(), NULL);
+    uint64_t id;
+    zassert_equal(zp_radio_submit(&m.radio, (zp_radio_request){.protocol = ZP_RADIO_AX25},
+                                  frame, length, &id), ZP_RADIO_ACCEPTED);
+    zp_radio_step(&m.radio, zp_zephyr_now_us(), NULL);
+    zassert_equal(m.tx_calls, 0);
+    clear_cad();
+    zassert_equal(m.tx_calls, 1);
+    k_sleep(K_TIMEOUT_ABS_US(m.end));
+    terminal_edge(true);
+    zp_radio_step(&m.radio, zp_zephyr_now_us(), NULL);
+    zp_radio_result report;
+    zassert_true(zp_radio_take_result(&m.radio, &report));
+    zassert_equal(report.id, id);
+    zassert_equal(report.protocol, ZP_RADIO_AX25);
+    zassert_equal(report.outcome, ZP_RADIO_SENT);
+    zassert_equal(report.reason, ZP_RADIO_COMPLETED);
+    zassert_equal(report.end_us, m.end);
+    zassert_equal(report.reserved_us, ui_airtime_us);
+    zassert_equal(report.charged_us, ui_airtime_us);
+    zassert_false(zp_radio_take_result(&m.radio, &report));
+
+    /* The model reserves the same upper bound for both protocols. The first
+     * charge leaves too little room for the second request in this window. */
+    zassert_equal(zp_radio_submit(&m.radio, (zp_radio_request){.protocol = ZP_RADIO_MESHCORE},
+                                  mesh, sizeof(mesh), &id), ZP_RADIO_ACCEPTED);
+    zp_radio_step(&m.radio, zp_zephyr_now_us(), NULL);
+    zassert_false(m.adapter.capture_open);
+    zassert_equal(m.tx_calls, 1);
+
+    uint8_t received[sizeof(mesh)];
+    const zephpacket_rx_classification rx = zp_rx_dispatch(mesh, sizeof(mesh), true,
+                                                          received, sizeof(received));
+    zassert_equal(rx.protocol, ZEPHPACKET_RX_MESHCORE);
+    zassert_mem_equal(received, mesh, sizeof(mesh));
 }
 
 ZTEST(chip_adapter, test_boundary_and_missing_irq)
