@@ -104,6 +104,9 @@ typedef struct {
      */
     bool (*stop_and_resolve)(void *context, uint64_t token, bool clock_changed,
                              uint64_t *observed_us, zp_radio_event *event);
+    /* A functional lab adapter may report chip completion without RF timing.
+     * Such jobs must have no exclusive start deadline and are charged in full. */
+    bool allow_chip_done;
 } zp_radio_driver;
 
 typedef enum {
@@ -113,6 +116,7 @@ typedef enum {
     ZP_RADIO_TX_DONE,
     ZP_RADIO_TX_NO_RF, /* Positive proof of no past or future RF for this token. */
     ZP_RADIO_TX_DEADLINE,
+    ZP_RADIO_TX_CHIP_DONE, /* Token-bound chip completion, no physical T1 timestamp. */
     ZP_RADIO_TX_UNCERTAIN
 } zp_radio_event_kind;
 
@@ -213,9 +217,9 @@ typedef struct {
 
 /* Call from a single executor. Sample now_us anew before each timed call.
  * The driver reports events to the executor without reentry.
- * TX_DONE, TX_NO_RF, TX_DEADLINE, CAD_CLEAR and CAD_BUSY end their corresponding
- * driver operation. TX_DONE/NO_RF/DEADLINE and START_NO_RF/DEADLINE prove no more RF can follow
- * for that token, including when a TX callback is late.
+ * TX_DONE, TX_CHIP_DONE, TX_NO_RF, TX_DEADLINE, CAD_CLEAR and CAD_BUSY end their
+ * corresponding driver operation. A terminal TX verdict and START_NO_RF/DEADLINE
+ * prove no more RF can follow for that token, including when a callback is late.
  * The driver must enforce the reserved upper bound even without a completion.
  * init requires unused storage. On false no claim was taken. On true, check
  * fault status. Initialization always starts with conservative restart admission.

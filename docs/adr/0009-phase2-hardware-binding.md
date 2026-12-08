@@ -18,6 +18,8 @@ Die Dual-RX-Abnahme verwendet im UART-Log auch den vom Dispatcher gelieferten `A
 
 Der Sprint zum nativen AX.25-TX prüft den AX.25-UI-Sendeauftrag bis zur modellierten SX1262-TX-Übergabe und zur gemeinsamen Airtime-Buchung. Die Gerätesendefreigabe setzt weiterhin einen zeitlich korrelierten Nachweis von physischem Start, Funkruhe und tokengebundenem Abschluss voraus. [Sprint-2-Befund](../phase2-zephyr/HELTEC_NATIVE_TX.md)
 
+[ADR 0010](0010-heltec-funktionaler-tx-labortest.md) beschreibt den isolierten funktionalen Einzeltest auf Heltec 1 als separaten Gerätekandidaten.
+
 ## P1-Diagnose für Heltec V3
 
 Nach CAD_ERROR und wiederholtem CONFIG/LOCKED bleibt die Geräteabnahme angehalten. Das separate Diagnoseprofil sichert zwei Erstfehler unter dem bestehenden Chipbesitz. Rohantworten aus dem vorhandenen SPI-Transfer sind von der Chipstatusprüfung und vom freigegebenen IRQ-Wort getrennt. Recovery-Schritte behalten ihre ursprünglichen Rückgabewerte und die Zuordnung zum auslösenden CAD-Token. Die gepinnte Befehlsfolge, Fristprädikate, Fehlerbehandlung und Sperren behalten ihre Bedeutung. Die UART-Ausgabe erfolgt im bestehenden Workqueue-Leser nach Veröffentlichung. Physischer LoRa-TX bleibt gesperrt, Duty-Cycle-RX bleibt deaktiviert. [Diagnose und Geräteverfahren](../phase2-zephyr/SX1262_P1_DIAGNOSIS.md)

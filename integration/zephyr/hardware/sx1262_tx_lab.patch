@@ -1,0 +1,175 @@
+--- a/drivers/lora/native/common/lora_radio.c
++++ b/drivers/lora/native/common/lora_radio.c
+@@ -11,6 +11,9 @@
+ #include <zephyr/sys/util.h>
+
+ #include <zephyr/zephpacket/cad.h>
++#ifdef ZP_SX1262_TX_LAB
++#include <zephyr/zephpacket/sx1262_tx_lab.h>
++#endif
+ #include <zephyr/zephpacket/sx1262_p1.h>
+ #include "lora_radio.h"
+ #include "lora_radio_zc.h"
+@@ -272,6 +275,11 @@
+ 	const struct lora_radio_config *config = dev->config;
+ 	struct lora_radio_data *data = dev->data;
+
++#ifdef ZP_SX1262_TX_LAB
++	if (zp_lab_capture_tx(dev)) {
++		return;
++	}
++#endif
+ 	if (zp_hw_cad_edge(dev)) {
+ 		return;
+ 	}
+--- a/drivers/lora/native/sx126x/sx126x.c
++++ b/drivers/lora/native/sx126x/sx126x.c
+@@ -11,6 +11,9 @@
+ #include <zephyr/sys/byteorder.h>
+
+ #include <zephyr/zephpacket/sx1262_p1.h>
++#ifdef ZP_SX1262_TX_LAB
++#include <zephyr/zephpacket/sx1262_tx_lab.h>
++#endif
+ #include "sx126x.h"
+ #include "sx126x_gfsk.h"
+ #include <zephyr/drivers/lora/sx126x_ext.h>
+@@ -1511,8 +1514,8 @@
+
+ static uint32_t sx126x_airtime(const struct device *dev, uint32_t data_len);
+
+-static int sx126x_send_packet(const struct device *dev, const uint8_t *data_buf,
+-			      uint32_t data_len)
++static int sx126x_send_packet_with_timeout(const struct device *dev, const uint8_t *data_buf,
++					   uint32_t data_len, uint32_t timeout_ms)
+ {
+ 	struct sx126x_data *data = dev->data;
+ 	int ret;
+@@ -1621,7 +1624,7 @@
+ 			tmo_ms = 262143U;
+ 		}
+ 		LOG_DBG("SET_TX: airtime=%u ms, timeout=%u ms", air_ms, tmo_ms);
+-		ret = sx126x_set_tx(dev, tmo_ms);
++		ret = sx126x_set_tx(dev, timeout_ms ? timeout_ms : tmo_ms);
+ 	}
+ 	if (ret < 0) {
+ 		return ret;
+@@ -1629,6 +1632,60 @@
+
+ 	return ret;
+ }
++
++static int sx126x_send_packet(const struct device *dev, const uint8_t *data_buf,
++			      uint32_t data_len)
++{
++	return sx126x_send_packet_with_timeout(dev, data_buf, data_len, 0);
++}
++
++#ifdef ZP_SX1262_TX_LAB
++bool zp_hw_lab_profile(const struct device *dev)
++{
++	const struct sx126x_data *data = dev->data;
++	const struct lora_modem_config *profile = &data->config;
++
++	const struct sx126x_hal_config *config = dev->config;
++
++	/* The Companion stores MHz in float; its conversion may round by 64 Hz. */
++	return !data->gfsk && !profile->tx && profile->frequency >= 869524936 &&
++	       profile->frequency <= 869525064 && !config->force_ldro &&
++	       !profile->explicit_header_disable && !profile->packet_crc_disable &&
++	       profile->bandwidth == BW_62_KHZ && profile->datarate == SF_8 &&
++	       profile->coding_rate == CR_4_8 && profile->preamble_len == 32 &&
++	       !profile->public_network && !profile->iq_inverted &&
++	       (profile->sync_word == 0 || profile->sync_word == 0x12);
++}
++
++int zp_hw_lab_start(const struct device *dev, const uint8_t *frame, size_t length)
++{
++	struct sx126x_data *data = dev->data;
++	const struct sx126x_hal_config *config = dev->config;
++	const uint16_t mask = SX126X_IRQ_TX_DONE | SX126X_IRQ_RX_TX_TIMEOUT;
++	int ret;
++
++	if (!data->common.configured || data->zc.candidate_locked ||
++	    data->common.op != LORA_RADIO_OP_CAD || !zp_hw_lab_profile(dev) || length != 34) {
++		return -EPERM;
++	}
++	ret = sx126x_set_dio_irq_params(dev, mask, mask, 0, 0);
++	if (ret == 0) {
++		ret = zp_hw_lab_clear(dev);
++	}
++	if (ret == 0) {
++		ret = zp_hw_dio_arm(&config->dio1);
++	}
++	if (ret < 0) {
++		return ret;
++	}
++	const int8_t saved_power = data->config.tx_power;
++	data->common.op = LORA_RADIO_OP_TX;
++	data->config.tx_power = -9;
++	ret = sx126x_send_packet_with_timeout(dev, frame, length, ZP_LAB_CHIP_TIMEOUT_MS);
++	data->config.tx_power = saved_power;
++	return ret;
++}
++#endif
+
+ /* Set the radio up for the receptions that follow */
+ static int sx126x_rx_prepare(const struct device *dev)
+@@ -1679,6 +1736,19 @@
+
+ 	return 0;
+ }
++
++#ifdef ZP_SX1262_TX_LAB
++int zp_hw_lab_restore_rx(const struct device *dev)
++{
++	const uint16_t mask = SX126X_IRQ_TX_DONE | SX126X_IRQ_RX_DONE |
++		SX126X_IRQ_RX_TX_TIMEOUT | SX126X_IRQ_CRC_ERR | SX126X_IRQ_CAD_DONE |
++		SX126X_IRQ_CAD_ACTIVITY_DETECTED | SX126X_IRQ_PREAMBLE_DETECTED |
++		SX126X_IRQ_HEADER_VALID | SX126X_IRQ_HEADER_ERR;
++	const uint16_t dio1 = mask & ~(SX126X_IRQ_PREAMBLE_DETECTED | SX126X_IRQ_HEADER_ERR);
++	int ret = sx126x_set_dio_irq_params(dev, mask, dio1, 0, 0);
++	return ret < 0 ? ret : sx126x_rx_prepare(dev);
++}
++#endif
+
+ static uint32_t sx126x_airtime(const struct device *dev, uint32_t data_len)
+ {
+--- a/drivers/lora/native/sx126x/sx126x_hal_common.c
++++ b/drivers/lora/native/sx126x/sx126x_hal_common.c
+@@ -10,6 +10,9 @@
+ #include <zephyr/sys/byteorder.h>
+
+ #include <zephyr/zephpacket/cad.h>
++#ifdef ZP_SX1262_TX_LAB
++#include <zephyr/zephpacket/sx1262_tx_lab.h>
++#endif
+ #include <zephyr/zephpacket/sx1262_p1.h>
+ #include "sx126x.h"
+
+@@ -224,7 +227,11 @@
+ 	uint8_t hdr[1] = { opcode };
+ 	int ret;
+
+-	if (opcode == SX126X_CMD_SET_TX || opcode == SX126X_CMD_SET_TX_CONTINUOUS_WAVE ||
++	if (
++#ifndef ZP_SX1262_TX_LAB
++	    opcode == SX126X_CMD_SET_TX ||
++#endif
++	    opcode == SX126X_CMD_SET_TX_CONTINUOUS_WAVE ||
+ 	    opcode == SX126X_CMD_SET_TX_INFINITE_PREAMBLE ||
+ 	    (opcode == SX126X_CMD_SET_CAD_PARAMS && (len != 7 || data[3] != 0))) {
+ 		return zp_hw_refuse_tx();
+@@ -256,6 +263,12 @@
+ #endif
+ 		return -ETIMEDOUT;
+ 	}
++#ifdef ZP_SX1262_TX_LAB
++	/* Consume the sole, thread-bound permit after BUSY and just before SPI. */
++	if (opcode == SX126X_CMD_SET_TX && !zp_lab_consume_trigger(dev, data, len)) {
++		return zp_hw_refuse_tx();
++	}
++#endif
+ 	ret = spi_transfer(&config->spi, hdr, sizeof(hdr), (uint8_t *)data, len, false);
+ #ifdef ZP_SX1262_P1
+ 	zp_p1_io(dev, ZP_P1_SPI, ret);

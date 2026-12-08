@@ -8,13 +8,16 @@
 #include <zephyr/sys/atomic.h>
 
 static struct {
+#ifndef ZP_SX1262_TX_LAB
     zp_radio manager;
     struct zp_tx_events events;
-    const void *owner;
     bool claimed;
+#endif
+    const void *owner;
     atomic_t ax25_observed;
 } candidate;
 
+#ifndef ZP_SX1262_TX_LAB
 static bool claim(void *context)
 {
     ARG_UNUSED(context);
@@ -94,6 +97,7 @@ static bool stop_and_resolve(void *context, uint64_t token, bool clock_changed,
     return zp_tx_stop_and_resolve(context, token, clock_changed, observed_us,
                                   event, stop_unqualified, NULL);
 }
+#endif
 
 bool zp_offline_claim(const void *radio)
 {
@@ -103,6 +107,7 @@ bool zp_offline_claim(const void *radio)
     if (candidate.owner) {
         return candidate.owner == radio;
     }
+#ifndef ZP_SX1262_TX_LAB
     const zp_radio_driver driver = {
         .claim = claim,
         .quiesce = quiesce,
@@ -126,6 +131,7 @@ bool zp_offline_claim(const void *radio)
     }
     zp_radio_set_diagnostics(&candidate.manager, zp_diag_record);
     zp_diag_note(ZP_DIAG_LOCKED, ZP_DIAG_TX, 0, zp_zephyr_now_us(), ZP_RADIO_OFFLINE);
+#endif
     candidate.owner = radio;
 #if ZP_RX_ACCEPTANCE
     zp_acceptance_start();
@@ -138,6 +144,12 @@ bool zp_offline_submit(const void *radio, const uint8_t *frame, size_t length)
     if (candidate.owner != radio || !radio) {
         return false;
     }
+#ifdef ZP_SX1262_TX_LAB
+    ARG_UNUSED(frame);
+    ARG_UNUSED(length);
+    zp_diag_note(ZP_DIAG_SUBMIT_REFUSED, ZP_DIAG_TX, 0, zp_zephyr_now_us(), ZP_RADIO_DISABLED);
+    return false;
+#else
     const zp_radio_request request = {
         .protocol = ZP_RADIO_MESHCORE,
         .priority = ZP_RADIO_DATA,
@@ -148,6 +160,7 @@ bool zp_offline_submit(const void *radio, const uint8_t *frame, size_t length)
     if (status != ZP_RADIO_ACCEPTED)
         zp_diag_note(ZP_DIAG_SUBMIT_REFUSED, ZP_DIAG_TX, 0, zp_zephyr_now_us(), status);
     return status == ZP_RADIO_ACCEPTED;
+#endif
 }
 
 size_t zp_offline_mesh_rx(const uint8_t *frame, size_t length, bool phy_verified,

@@ -1,6 +1,14 @@
 # Sprint 2 – Nativer AX.25-TX auf Heltec V3
 
-Stand 8. Dezember 2026. **Die Observer sind eingerichtet. Die Freigabe und Abnahme von nativem TX auf Heltec 1 stehen aus.** Der direkte Sendepfad des Gerätekandidaten ist weiterhin geschlossen. Das Sprintprofil ist 869,525 MHz bei 62,5 kHz, SF8, CR 4/8 und `probe.interval=15`.
+Stand 8. Dezember 2026. **Heltec 1 läuft mit dem einmaligen TX-Laborprofil. Heltec 2 und 3 sind als Observer eingerichtet.** Das Sprintprofil ist 869,525 MHz bei 62,5 kHz, SF8, CR 4/8 und `probe.interval=15`. Die synchronisierte Qualifikation bleibt eigenständig. [ADR 0010](../adr/0010-heltec-funktionaler-tx-labortest.md)
+
+## Funktionaler Gerätekandidat
+
+`integration/zephyr/build-candidates.sh "$lab_west" heltec-tx-lab` baut im separaten, aus den 0A-Pins erzeugten West-Baum. Verwendet wurden Linux x86_64, Zephyr SDK 1.0.1, West 1.5.0, `SOURCE_DATE_EPOCH=1796601600 TZ=UTC` und der zuvor dokumentierte ZInkCore- und Zephyr-Pin. Das BLE-Profil behält 120 Kontakte und durchgehenden Empfang. Die signierte App mit SHA-256 `03abf9b622c7c06f620bd344bb5a0f52a16fecfaef4d0235544d83385c34a3bd` wurde in Slot 0 von Heltec 1 geschrieben. esptool verifizierte den Schreibvorgang nach ROM-MAC-Abgleich am physischen Anschluss. MCUboot bleibt bei Offset `0x0`.
+
+Die physische Companion-UART-Textkonsole nimmt `ZP-AX25-STATUS` und den Einzelbefehl `ZP-AX25-ONCE` an. Der Einzelbefehl in der Neustartsperre wurde auf dem Gerät mit `REFUSED` beantwortet und verbrauchte das Einzelkontingent nicht. Die UART-Meldungen in `.zp-ref-bench/tx-lab/probe.log` enthalten `guard_end=3605175100` und danach `attempted=0`. Alle drei Geräte meldeten das aktive Laborprofil über BLE und eine CAD-Probe mit bestätigtem Standby. Der Host hält UART und BLE durchgehend offen, weil das erneute Öffnen des CP2102 im Messaufbau einen Neustart auslösen kann. Der Sender darf erst nach dem live bestätigten Ablauf des Beobachtungsfensters angefordert werden.
+
+Release und ASan/UBSan bestanden mit je 7/7 CTest-Fällen. Der neue Fall in `test_radio` prüft Bestätigung ohne T1, volle Buchung und Ablehnung von Chip-Completion bei fehlendem Opt-in oder vorhandener Startfrist. `native_sim` bestand mit 22/22 bei 10.000 Ticks/s. `integration/zephyr/test-rx-baseline.sh /home/oliver/src/zinkcore` bestand mit 270/270. Der separat erneut gebaute passive `heltec-acceptance`-Kandidat enthält keine Labor-TX-Symbole. Sein `lora_radio_zc_send_async` ruft weiterhin `zp_hw_refuse_tx` auf. Andere Boards und ein Betrieb außerhalb des Laborprofils wurden in dieser Fortsetzung nicht geprüft.
 
 ## Gerätebefund
 
@@ -40,10 +48,10 @@ timeout 45 "$out_32768/zephyr/zephyr.exe" \
 
 Die Observer verwenden den vorhandenen Gerätebuild. Ein TX-Gerätebuild, andere Boardvarianten und die weiteren Simulatorprofile waren nicht Gegenstand dieses Laufs.
 
-## Offene Gerätefreigabe
+## Ausgangsstand vor der Fortsetzung
 
-Die Companion-Firmware auf Heltec 1 verwendet den passiven [Manager-Adapter](../../integration/zephyr/offline_radio.c). Er liefert keine qualifizierte Funkruhe, beginnt kein Manager-CAD und gibt `START_NO_RF` zurück, ohne einen Chipbefehl anzustoßen. Zusätzlich weist der native Treiber physische Sendepfade ab. Der bestandene Simulatorfall nutzt einen synthetischen SPI/DIO-Endpunkt.
+Die frühere Companion-Firmware auf Heltec 1 verwendete den passiven [Manager-Adapter](../../integration/zephyr/offline_radio.c). Er liefert keine qualifizierte Funkruhe, beginnt kein Manager-CAD und gibt `START_NO_RF` zurück. Die regulären Gerätekandidaten verwenden diesen Adapter weiterhin. Der bestandene Simulatorfall nutzt einen synthetischen SPI/DIO-Endpunkt.
 
-Für die Freigabe fehlen der gerätegebundene TX-Adapter und der synchronisierte Nachweis von physischer Startlatenz, Funkruhe und tokengebundenem Abschluss. Der [Hardwareplan](HARDWARE_REVIEW.md#geräteabnahme-für-rx-und-cad-only) verlangt dafür eine Zeitbasis für SPI-CS, BUSY, DIO1, RF-Hüllkurve und Tokenmarker sowie den Stopp- und Timeout-Nachweis unter Last. Der verfügbare SDR-Stream ergänzt den HF-Teil dieses Aufbaus. Das bestehende Manager-Fenster ab bestätigter Funkruhe bleibt Voraussetzung bei unbekannter Airtime-Historie.
+Für die Gerätequalifikation fehlt der synchronisierte Nachweis von physischer Startlatenz, Funkruhe und physischem TX-Ende. Der [Hardwareplan](HARDWARE_REVIEW.md#geräteabnahme-für-rx-und-cad-only) verlangt dafür eine Zeitbasis für SPI-CS, BUSY, DIO1, RF-Hüllkurve und Tokenmarker sowie den Stopp- und Timeout-Nachweis unter Last. Der verfügbare SDR-Stream ergänzt den HF-Teil dieses Aufbaus.
 
-Heltec 1 hat in diesem Sprint keinen Testframe gesendet. Der Empfang dieses Frames auf beiden Observern, physisches TX-Ende, Geräte-Airtime-Buchung und MeshCore-Empfang nach physischem TX bleiben offen.
+In der ersten Sprint-Etappe sendete Heltec 1 keinen Testframe. Die Ergebnisse dieser Etappe oben betreffen die Observer und den Simulator.

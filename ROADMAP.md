@@ -41,7 +41,7 @@ Die vollständige Plattformqualifikation bleibt Phase 7. Frühe M1-/T1000-E-Smok
 
 Der Drei-Heltec-Lauf bestätigt für zwei BLE-Dual-RX-Exemplare mit aktivem CAD die einmalige Zustellung der zehn Referenzframes und die AX.25-FCS-Verwerfung bei bestätigter LoRa-CRC. [Drei-Heltec-Lauf](docs/phase2-zephyr/HELTEC_DUAL_RX.md)
 
-Der Sprint zum nativen AX.25-TX hat zwei Observer und einen ausführbaren Simulatornachweis für den UI-Auftrag vorbereitet. Die SX1262-TX-Gerätebindung und ihre qualifizierte Messung stehen aus. [Sprint-2-Befund](docs/phase2-zephyr/HELTEC_NATIVE_TX.md)
+Der Sprint zum nativen AX.25-TX ergänzt den Simulatornachweis um den auf Heltec 1 beschränkten funktionalen Laborkandidaten. Die qualifizierte Messung bleibt ein eigener Schritt. [Sprint-2-Befund](docs/phase2-zephyr/HELTEC_NATIVE_TX.md) · [ADR 0010](docs/adr/0010-heltec-funktionaler-tx-labortest.md)
 
 - **Umfang und Voraussetzung:** Bestehender MeshCore-Datenpfad mit TX-Baseline und geprüfter RX-/CAD-Abstraktion. Phasenübergreifend vorbereitbar ist das Fake-Radio.
 - **Arbeitspakete:** Radio-Zustandsmaschine, RX- und TX-Besitz, Scheduler, gemeinsames Airtime-Gate, persistente beziehungsweise konservativ geschlossene Budgetwiederaufnahme, Fehler- und Diagnoseverträge. SX1262- und LR1110-Smoke-Builds. Interne Monitoring-Ereignisse früh festlegen.

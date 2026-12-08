@@ -4,7 +4,7 @@ Am 8. Dezember 2026 wurden alle drei Heltec WiFi LoRa 32 V3 über USB ausgelesen
 
 | Laborkennung | Zuletzt dokumentierte Rolle | ESP32-S3-Basis-MAC | USB-Pfad unter `/dev/serial/by-path/` | UART beim Auslesen |
 | --- | --- | --- | --- | --- |
-| Heltec 1 | ZephPacket RX/CAD-Empfänger | `ac:a7:04:00:d3:b4` | `pci-0000:00:14.0-usb-0:8:1.0-port0` | `/dev/ttyUSB1` |
+| Heltec 1 | ZephPacket AX.25-TX-Laborkandidat mit RX/CAD | `ac:a7:04:00:d3:b4` | `pci-0000:00:14.0-usb-0:8:1.0-port0` | `/dev/ttyUSB1` |
 | Heltec 2 | ZephPacket Dual-RX-Observer | `3c:0f:02:ee:6c:48` | `pci-0000:00:14.0-usb-0:4:1.0-port0` | `/dev/ttyUSB0` |
 | Heltec 3 | ZephPacket Dual-RX-Observer | `e8:3d:c1:e3:4c:a0` | `pci-0000:00:14.0-usb-0:5:1.0-port0` | `/dev/ttyUSB2` |
 

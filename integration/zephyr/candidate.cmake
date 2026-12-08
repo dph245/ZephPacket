@@ -42,3 +42,12 @@ if("$ENV{ZP_SX1262_P1}" STREQUAL "1")
     zephyr_compile_definitions(ZP_SX1262_P1=1)
     target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hardware/sx1262_p1.c")
 endif()
+
+if("$ENV{ZP_SX1262_TX_LAB}" STREQUAL "1")
+    if(NOT CONFIG_BOARD_HELTEC_WIFI_LORA32_V3 OR NOT CONFIG_HWINFO OR NOT CONFIG_PRINTK OR
+       NOT "$ENV{ZP_RX_ACCEPTANCE}" STREQUAL "1" OR "$ENV{ZP_SX1262_P1}" STREQUAL "1")
+        message(FATAL_ERROR "The one-shot SX1262 TX lab requires Heltec V3 and the BLE acceptance profile")
+    endif()
+    zephyr_compile_definitions(ZP_SX1262_TX_LAB=1)
+    target_sources(app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hardware/sx1262_tx_lab.c")
+endif()

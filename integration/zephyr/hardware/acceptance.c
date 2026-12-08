@@ -102,6 +102,8 @@ void zp_acceptance_start(void)
 {
 #ifdef ZP_SX1262_P1
     LOG_INF("ZephPacket heltec-sx1262-p1, BLE/UART, RX/CAD-only: LoRa TX and duty-cycle RX disabled");
+#elif defined(ZP_SX1262_TX_LAB)
+    LOG_INF("ZephPacket Heltec BLE dual RX/CAD, guarded AX.25 lab UART");
 #else
     LOG_INF("ZephPacket Heltec BLE dual RX/CAD-only: LoRa TX and duty-cycle RX disabled");
 #endif

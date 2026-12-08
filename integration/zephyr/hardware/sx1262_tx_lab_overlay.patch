@@ -1,0 +1,147 @@
+--- a/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
++++ b/patches/zephyr-new/drivers/lora/native/common/lora_radio_zc.c
+@@ -10,6 +10,9 @@
+ #include <zephyr/drivers/lora.h>
+
+ #include <zephyr/zephpacket/sx1262_p1.h>
++#ifdef ZP_SX1262_TX_LAB
++#include <zephyr/zephpacket/sx1262_tx_lab.h>
++#endif
+ #include "lora_radio_zc.h"
+
+ #include <zephyr/logging/log.h>
+@@ -322,6 +325,72 @@
+ 	lora_radio_op_end(dev, status);
+ }
+
++#ifdef ZP_SX1262_TX_LAB
++int zp_hw_lab_open(const struct device *dev)
++{
++	struct lora_radio_data *common = dev->data;
++	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
++	int ret = k_mutex_lock(&common->lock, K_NO_WAIT);
++	bool was_rx;
++
++	if (ret < 0) {
++		return ret;
++	}
++	if (common->op != LORA_RADIO_OP_RX || !common->configured || zc->candidate_locked ||
++	    !zp_hw_lab_profile(dev) || lora_radio_zc_is_receiving(dev)) {
++		k_mutex_unlock(&common->lock);
++		return -EBUSY;
++	}
++	ret = zc_claim(dev, LORA_RADIO_OP_CAD, &was_rx);
++	if (ret < 0) {
++		k_mutex_unlock(&common->lock);
++		return ret;
++	}
++	ret = zc_leave_rx(dev);
++	if (ret == 0) {
++		ret = zp_hw_cad_recover(dev, &zc->ops->candidate_cad);
++	}
++	if (ret < 0) {
++		zp_hw_lab_close(dev, false);
++	}
++	return ret;
++}
++
++bool zp_hw_lab_close(const struct device *dev, bool ready)
++{
++	struct lora_radio_data *common = dev->data;
++	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
++
++	ready = ready && zp_hw_lab_restore_rx(dev) == 0;
++	if (!ready) {
++		zc->candidate_locked = true;
++		common->configured = false;
++	}
++	zc_release(dev, ready ? 0 : -EIO, ready);
++	ready = ready && common->op == LORA_RADIO_OP_RX && common->configured;
++	if (!ready) {
++		zc->candidate_locked = true;
++		common->configured = false;
++	}
++	k_mutex_unlock(&common->lock);
++	return ready;
++}
++
++int zp_hw_lab_cad(const struct device *dev, uint32_t budget_us, uint64_t dispatch_us)
++{
++	struct lora_radio_data *common = dev->data;
++	struct lora_radio_zc *zc = LORA_RADIO_ZC(dev);
++	bool locked = false;
++	const int ret = zp_hw_cad_run(dev, &zc->ops->candidate_cad, budget_us, dispatch_us, &locked);
++
++	if (locked) {
++		zc->candidate_locked = true;
++		common->configured = false;
++	}
++	return ret;
++}
++#endif
++
+ /* -- CAD -- */
+
+ /* The native operation lock stays held through the bounded IRQ wait.
+--- a/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
++++ b/patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c
+@@ -9,6 +9,9 @@
+ #include <zephyr/sys/byteorder.h>
+
+ #include <zephyr/zephpacket/sx1262_p1.h>
++#ifdef ZP_SX1262_TX_LAB
++#include <zephyr/zephpacket/sx1262_tx_lab.h>
++#endif
+ #include "sx126x.h"
+ #include "sx126x_zc.h"
+ #include <zephyr/drivers/lora/sx126x_ext.h>
+@@ -131,6 +134,29 @@
+ 	}
+ 	return ret;
+ }
++
++#ifdef ZP_SX1262_TX_LAB
++int zp_hw_lab_standby(const struct device *dev)
++{
++	int ret = sx126x_set_standby(dev, SX126X_STANDBY_RC);
++	return ret < 0 ? ret : sx126x_candidate_verify_standby(dev);
++}
++
++int zp_hw_lab_mask_dio(const struct device *dev)
++{
++	return sx126x_candidate_disarm(dev);
++}
++
++int zp_hw_lab_clear(const struct device *dev)
++{
++	return sx126x_candidate_fence(dev);
++}
++
++int zp_hw_lab_read_irq(const struct device *dev, uint32_t *irq)
++{
++	return sx126x_candidate_irq(dev, irq);
++}
++#endif
+
+ static int sx126x_candidate_prepare(const struct device *dev)
+ {
+--- a/src/main_companion.cpp
++++ b/src/main_companion.cpp
+@@ -846,8 +846,17 @@
+ #if ZEPHCORE_USB_STACK
+ /* A USB text-CLI line. The reply is framed like the repeater's serial CLI
+  * ("\r\n  -> <reply>\r\n") so web serial consoles render it the same. */
++#ifdef ZP_SX1262_TX_LAB
++#include <zephyr/zephpacket/sx1262_tx_lab.h>
++#endif
++
+ static void companion_cli_run(const char *line)
+ {
++#ifdef ZP_SX1262_TX_LAB
++	if (zp_lab_console(line)) {
++		return;
++	}
++#endif
+ 	char reply[COMPANION_CLI_PREFIX_ROOM + CLI_REPLY_SIZE];
+ 	companion_mesh.handleCommand(line, 0, reply);
+ 	if (reply[0] != '\0') {

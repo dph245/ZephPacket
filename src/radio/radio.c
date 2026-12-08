@@ -371,8 +371,12 @@ static bool resolve_tx_event(zp_radio *radio, const zp_radio_event *event, uint6
 {
     if (event->token != radio->token)
         return false;
+    zp_radio_slot *slot = &radio->slots[radio->active];
+    const bool chip_done = event->kind == ZP_RADIO_TX_CHIP_DONE;
     if (event->captured_us < radio->operation_since_us || event->captured_us > through_us ||
         event->kind < ZP_RADIO_TX_DONE || event->kind > ZP_RADIO_TX_UNCERTAIN ||
+        (chip_done && (!radio->driver.allow_chip_done || slot->request.deadline_us ||
+                       event->end_us || event->latest_start_us || event->airtime_us)) ||
         (event->kind == ZP_RADIO_TX_DONE && !valid_tx_done(radio, event))) {
         radio->faulted = true;
         *reason = ZP_RADIO_DRIVER_FAULT;
@@ -381,8 +385,7 @@ static bool resolve_tx_event(zp_radio *radio, const zp_radio_event *event, uint6
     if (event->captured_us - radio->operation_since_us > irq_wait(radio))
         return false;
 
-    if (event->kind == ZP_RADIO_TX_DONE) {
-        zp_radio_slot *slot = &radio->slots[radio->active];
+    if (event->kind == ZP_RADIO_TX_DONE || chip_done) {
         const uint32_t cost = event->airtime_us ? event->airtime_us : slot->result.reserved_us;
         slot->result.measured_us = event->airtime_us;
         charge(radio, cost);

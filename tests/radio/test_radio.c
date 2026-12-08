@@ -292,6 +292,34 @@ static void no_result(zp_radio *radio)
     CHECK(!zp_radio_take_result(radio, &discarded));
 }
 
+static void test_chip_completion_requires_opt_in_and_no_deadline(void)
+{
+    const uint64_t dispatch = 1000;
+    const uint8_t airtime = 40;
+    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+        zp_radio radio;
+        fake device = {0};
+        zp_radio_driver test_driver = driver;
+        test_driver.allow_chip_done = scenario != 1;
+        CHECK(zp_radio_init(&radio, test_driver, &device, config, dual, 0));
+        const uint64_t id = submit(&radio, ZP_RADIO_AX25, ZP_RADIO_DATA, airtime, 0x43,
+                                   1, 0, scenario == 2 ? dispatch + 100 : 0);
+        step(&radio, &device, dispatch);
+        event(&radio, &device, dispatch, ZP_RADIO_CAD_CLEAR, 0, 0);
+        CHECK(device.operation == FAKE_TX);
+        device.operation = FAKE_IDLE;
+        publish_capture(&device, (zp_radio_event){.token = device.token, .kind = ZP_RADIO_TX_CHIP_DONE,
+                                                 .captured_us = dispatch + airtime});
+        step(&radio, &device, dispatch + airtime);
+        const zp_radio_result report = scenario == 0 ?
+            result(&radio, id, ZP_RADIO_SENT, ZP_RADIO_COMPLETED) :
+            result(&radio, id, ZP_RADIO_UNKNOWN, ZP_RADIO_DRIVER_FAULT);
+        CHECK(report.charged_us == airtime && report.measured_us == 0 && report.end_us == 0);
+        CHECK(zp_radio_faulted(&radio) == (scenario != 0));
+        no_result(&radio);
+    }
+}
+
 static void test_lifecycle(void)
 {
     zp_radio radio, second;
@@ -1414,6 +1442,7 @@ static void test_diagnostic_job_correlation(void)
 
 int main(void)
 {
+    test_chip_completion_requires_opt_in_and_no_deadline();
     test_diagnostic_job_correlation();
     test_lifecycle();
     test_queues();
