@@ -10,6 +10,14 @@ Die physische Companion-UART-Textkonsole nimmt `ZP-AX25-STATUS` und den Einzelbe
 
 Release und ASan/UBSan bestanden mit je 7/7 CTest-Fällen. Der neue Fall in `test_radio` prüft Bestätigung ohne T1, volle Buchung und Ablehnung von Chip-Completion bei fehlendem Opt-in oder vorhandener Startfrist. `native_sim` bestand mit 22/22 bei 10.000 Ticks/s. `integration/zephyr/test-rx-baseline.sh /home/oliver/src/zinkcore` bestand mit 270/270. Der separat erneut gebaute passive `heltec-acceptance`-Kandidat enthält keine Labor-TX-Symbole. Sein `lora_radio_zc_send_async` ruft weiterhin `zp_hw_refuse_tx` auf. Andere Boards und ein Betrieb außerhalb des Laborprofils wurden in dieser Fortsetzung nicht geprüft.
 
+## Erster Sendeversuch am 8. Dezember 2026
+
+Die unveränderte UART-/BLE-Sitzung bestätigte um 10:32:33 MEZ `now_us=3606293200` nach der Grenze `guard_end=3605174100`. Der Einzelbefehl wurde anschließend einmal ausgeführt. Heltec 1 meldete für Manager-Auftrag 1 `CAD_CLEAR`, Übergabe mit Token 1, SX1262-IRQ `0x0001` (`TX_DONE`) und `rx_resumed=1`. Der Manager endete mit `SENT/COMPLETED`, reservierte und buchte je 600.000 µs und gab `measured_us=0 end_us=0` aus. Die Logzeit des IRQs war `3618938300` µs in der Gerätezeitbasis. [Zeitgrenzen und Chipbefund](../adr/0010-heltec-funktionaler-tx-labortest.md)
+
+Die Mitschnittsoftware übernahm aus dem früheren reinen RX-Lauf die Regel, bei einem TX-Eintrag abzubrechen. Sie löste am erwarteten Eintrag von Heltec 1 aus, bevor die Observer-Ausgaben gesichert waren. Der nachträgliche UART-Pufferabruf lieferte keinen passenden AX.25-Datensatz. Für diesen Versuch sind deshalb der Chip- und Managerabschluss sowie der gemeldete RX-Rearm belegt. Zustellung auf beiden Observern und anschließender MeshCore-Empfang werden separat nachgeprüft. Die privaten Rohlogs liegen in `.zp-ref-bench/tx-lab/live-session/`.
+
+Die Mitschnittsoftware erlaubt den erwarteten TX-Eintrag jetzt ausschließlich auf Heltec 1 und liest die beiden Observer zuerst aus. Der Laboradapter aktualisiert vor der Auftragseinreihung auch den Manager-Zeitstempel. Dadurch verwendet `QUEUED` die aktuelle Uptime aus diesem Lauf. Der korrigierte, erneut nach ROM-MAC-Abgleich geschriebene und verifizierte App-Hash ist `32ae58be94a33405fe6b36861d8f5d3c3bd1380f28f226cd7dabcc3233542b92`.
+
 ## Gerätebefund
 
 - Heltec 2 wechselte vom externen Referenzsender zum Dual-RX-Observer. Vor dem Flashen bestätigte esptool 5.6.0 die Basis-MAC `3c:0f:02:ee:6c:48` aus dem [Laborinventar](../../LAB.md) und verifizierte den MCUboot-Digest. Der Schreibvorgang in Slot 0 verifizierte die signierte Dual-RX-App `e999c3a9a274733dfd7c068b899fb5013f55e3da00ba11b73a518ff996d99f7d` aus der [Dual-RX-Abnahme](HELTEC_DUAL_RX.md#geräte-und-funkprofil).

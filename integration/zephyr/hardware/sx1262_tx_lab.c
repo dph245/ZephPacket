@@ -273,6 +273,7 @@ static void run_frame(void)
     lab.ready = true;
     uint64_t id = 0;
     const zp_radio_request request = {.protocol = ZP_RADIO_AX25, .owner = lab_owner};
+    zp_radio_step(&lab.manager, zp_zephyr_now_us(), NULL);
     const zp_radio_submit_status admitted = zp_radio_submit(&lab.manager, request, frame, length, &id);
     zp_radio_result result = {0};
     if (admitted == ZP_RADIO_ACCEPTED) {

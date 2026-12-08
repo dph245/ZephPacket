@@ -6,7 +6,7 @@ Die am 8. Dezember ausgelesenen Gerätekennungen und die USB-Zuordnung aller dre
 
 ## Phase 2 – Nativer AX.25-TX auf Heltec V3
 
-Heltec 2 und 3 sind als Dual-RX-Observer mit CAD auf 869,525 MHz eingerichtet. Heltec 1 läuft mit dem MAC-gebundenen SX1262-Laboradapter für einen einmaligen AX.25-UI-Auftrag über den Radio Manager. Die TX-Ablehnung vor Ablauf der einstündigen Neustartsperre ist am Gerät bestätigt. Der funktionale Sendeversuch folgt nach Ablauf der Sperre. Die synchronisierte RF-/SPI-/DIO-Qualifikation bleibt offen. [Sprint-2-Befund](docs/phase2-zephyr/HELTEC_NATIVE_TX.md) · [ADR 0010](docs/adr/0010-heltec-funktionaler-tx-labortest.md)
+Heltec 2 und 3 sind als Dual-RX-Observer mit CAD auf 869,525 MHz eingerichtet. Heltec 1 bestätigte nach der einstündigen Neustartsperre `CAD_CLEAR`, `TX_DONE`, 600.000 µs Manager-Buchung und RX-Rearm für einen AX.25-UI-Einzelauftrag. Beim erwarteten TX-Eintrag brach das frühere RX-Mitschnittprogramm ab. Die vollständige Empfangsprüfung auf beiden Observern und der folgende MeshCore-Empfang werden nach der Mitschnittkorrektur separat nachgeprüft. Die synchronisierte RF-/SPI-/DIO-Qualifikation bleibt offen. [Sprint-2-Befund](docs/phase2-zephyr/HELTEC_NATIVE_TX.md) · [ADR 0010](docs/adr/0010-heltec-funktionaler-tx-labortest.md)
 
 ## Phase 2 – Dual-RX mit drei Heltec V3
 
